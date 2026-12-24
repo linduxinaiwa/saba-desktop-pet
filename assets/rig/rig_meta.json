@@ -91,44 +91,5 @@
       0.50085,
       0.43673
     ]
-  },
-  "drag_rig": {
-    "scruff": [
-      0.44271,
-      0.32031
-    ],
-    "neck_dst": [
-      0.63542,
-      0.56771
-    ],
-    "tail_dst": [
-      0.3125,
-      0.48958
-    ],
-    "leg_front_dst": [
-      0.33854,
-      0.51562
-    ],
-    "leg_back_dst": [
-      0.375,
-      0.52083
-    ],
-    "arm_front_dst": [
-      0.49479,
-      0.51042
-    ],
-    "arm_back_dst": [
-      0.54167,
-      0.52604
-    ],
-    "head_scale": 0.89,
-    "head_base_deg": -11.0,
-    "tail_base_deg": -45.0,
-    "leg_front_base_deg": 18.5,
-    "leg_back_base_deg": -17.5,
-    "arm_front_base_deg": -32.5,
-    "arm_back_base_deg": 31.0,
-    "twintail_l_base_deg": -22.0,
-    "twintail_r_base_deg": 25.0
   }
 }

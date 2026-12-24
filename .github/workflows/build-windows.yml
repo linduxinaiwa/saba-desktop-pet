@@ -64,17 +64,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.4.0" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.3.0" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.4（横拎背朝上悬垂版）🐟
+          ## Sameko Saba Q 版 Windows 桌宠 v2.3（背后拎起悬垂物理版）🐟
 
           直接下载下方的 **`SabaDesktopPet.exe`**，双击即可运行（免安装 Python 环境）！
 
-          ### v2.4 全新升级
-          - 🐱 **横拎背朝上悬垂姿态**：鼠标拖动时像拎小猫一样从水手服背部正中拎起（**背朝上、肚子朝下**，背部正中自然揪出布料褶皱），四肢、双马尾与大蓝鱼尾全部垂直向下垂落
-          - 👀 **抬头乖乖看着你**：头部微微下垂并轻轻抬起直视屏幕前的你（支持实时眼神追踪、自然眨眼与平滑张合说话）
-          - 🌊 **全骨骼拖动柔摆**：拖动时身体以背部拎点为支点轻摆，四肢、双马尾与鱼尾带次级弹簧滞后柔和晃动；松手后自然下落回弹
-          - 🔄 完整保留转身 3/4 侧身骨骼漫步、小红螃蟹 Kaniki 与灯塔番茄钟
+          ### v2.3 全新升级
+          - 🤏 **从背后拎起悬垂物理**：鼠标拖动时自动顺滑拎住水手服背部正中，水手服微微绷紧下垂，头部、双臂、双腿、双马尾与大蓝鱼尾自然向下垂落，并随鼠标移动产生柔和的钟摆滞后晃动
+          - 🪂 **自由下落空气飘动**：松开鼠标后头发与双手随下落气流轻轻上扬，落地触发 Q 弹压缩回弹与头发尾翼余震
+          - 🔄 完整保留 v2.2 平滑转身 3/4 侧身骨骼漫步、全局鼠标眼神追踪、平滑张合原画口型、小红螃蟹 Kaniki 与灯塔番茄钟
 
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -85,7 +84,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaDesktopPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (横拎背朝上悬垂版 EXE)" `
+              --title "Sameko Saba Q版桌宠 $tag (背后拎起悬垂物理版 EXE)" `
               --notes $notes `
               --latest
           }
