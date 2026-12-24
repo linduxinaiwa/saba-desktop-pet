@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Desktop Pet"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -63,7 +63,7 @@ QUOTES = {
         "greet": [
             "yoho! 🐟 我是 Saba！",
             "yoho!! 移动鼠标看看，鱼鱼会盯着你哦~ 👀🐟",
-            "灯塔守望员 v2.3 报到！拎着我后背衣服会晃悠哦~",
+            "灯塔守望员 v2.4 报到！拎着后背会像小猫一样乖乖垂着看你哦~",
         ],
         "idle": [
             "yoho! 🐟",
@@ -86,11 +86,11 @@ QUOTES = {
             "蟹哥最好啦！yoho! 🦀",
         ],
         "drag": [
-            "呜哇！别从背后拎着我衣服啦~ 🐟",
-            "W-wait! 水手服要被揪皱啦！",
-            "脚离地啦…晃来晃去要晕了~",
-            "放开这条 35cm 的鱼！！",
-            "被拎起来了…像条晃悠的小鱼干… 🐟",
+            "呜哇！别像拎小猫一样拎我后背啦~ 🐟",
+            "脚和手都垂下来了…快放我下去嘛~",
+            "W-wait! 水手服后背要被揪皱啦！",
+            "抬头看着你哦…别晃太快啦~ 🐟",
+            "被横着拎起来了…像条晃悠的小鱼干…",
         ],
         "sit": [
             "哼哼~ 摸鱼时间到 :3",
@@ -304,13 +304,14 @@ class Live2DRig:
         "w_mouth_closed",
     ]
 
-    # Normalized center of back clothes (sailor dress upper-mid back pinch point)
+    # Fallback normalized center of back clothes when horizontal drag rig is absent
     SCRUFF_X = 0.474
     SCRUFF_Y = 0.545
 
     def __init__(self) -> None:
         self.available = False
         self.walk_rig_available = False
+        self.drag_rig_available = False
         self.layers: Dict[str, QPixmap] = {}
         self.meta: dict = {}
         self.canvas_size = 384
@@ -341,11 +342,12 @@ class Live2DRig:
         self.drag_blend = 0.0
         self.fall_blend = 0.0
         self.drag_kick_phase = 0.0
+        self._last_anim_time = 0.0
 
-        # Smooth 2.5D turn-around transition ("front" | "walk_right" | "walk_left")
+        # Smooth 2.5D transition ("front" | "walk_right" | "walk_left" | "drag_horiz")
         self.display_pose = "front"
         self.target_pose = "front"
-        self.turn_progress = 1.0  # 0..1 during turn transition
+        self.turn_progress = 1.0  # 0..1 during transition
         self.turn_swapped = True
 
         # Smooth walking stride & mouth envelope state
@@ -359,6 +361,13 @@ class Live2DRig:
         self.ear_twitch_timer = random.uniform(2.2, 5.0)
         self.excited_timer = 0.0
         self._load()
+
+    def drag_scruff_frac(self) -> tuple[float, float]:
+        """Return normalized (x, y) pinch point at the center top of her back clothes."""
+        if self.drag_rig_available and "drag_rig" in self.meta:
+            sc = self.meta["drag_rig"]["scruff"]
+            return float(sc[0]), float(sc[1])
+        return self.SCRUFF_X, self.SCRUFF_Y
 
     def _load(self) -> None:
         meta_path = resource_path("assets/rig/rig_meta.json")
@@ -393,6 +402,14 @@ class Live2DRig:
                         break
                     self.layers[name] = pm
                 self.walk_rig_available = walk_ok
+
+            # Load sculpted horizontal back-up lifted torso if present
+            if self.walk_rig_available and "drag_rig" in self.meta:
+                dt_path = resource_path("assets/rig/d_torso.png")
+                dt_pm = QPixmap(str(dt_path))
+                if not dt_pm.isNull():
+                    self.layers["d_torso"] = dt_pm
+                    self.drag_rig_available = True
         except Exception:
             self.available = False
 
@@ -409,6 +426,7 @@ class Live2DRig:
     def trigger_lift_impulse(self) -> None:
         """Soft downward gravity impulse right when lifted by the back of her clothes."""
         self.drag_vy_pull.impulse(7.5)
+        self.drag_sway.impulse(random.choice([-42.0, 42.0]))
         self.tw_l.impulse(-65.0)
         self.tw_r.impulse(65.0)
         self.tail.impulse(70.0)
@@ -445,6 +463,7 @@ class Live2DRig:
         if not self.available:
             return
 
+        self._last_anim_time = anim_time
         if self.excited_timer > 0:
             self.excited_timer = max(0.0, self.excited_timer - dt)
 
@@ -454,12 +473,14 @@ class Live2DRig:
         db = self.drag_blend
         fb = self.fall_blend
 
-        # Manage smooth 2.5D turn-around transition between front & 3/4 side walking
-        desired_pose = (
-            ("walk_right" if facing_right else "walk_left")
-            if (is_walking and not is_dragging and not is_falling and self.walk_rig_available)
-            else "front"
-        )
+        # Smooth pose state machine: horizontal back-up lifted rig vs 3/4 walk rig vs front rig
+        if is_dragging and self.drag_rig_available:
+            desired_pose = "drag_horiz"
+        elif is_walking and not is_dragging and not is_falling and self.walk_rig_available:
+            desired_pose = "walk_right" if facing_right else "walk_left"
+        else:
+            desired_pose = "front"
+
         if desired_pose != self.target_pose:
             self.target_pose = desired_pose
             self.turn_progress = 0.0
@@ -470,7 +491,8 @@ class Live2DRig:
             self.tail.impulse(-swoosh * 0.8)
 
         if self.turn_progress < 1.0:
-            self.turn_progress = min(1.0, self.turn_progress + dt / 0.16)
+            dur = 0.12 if (desired_pose == "drag_horiz" or self.display_pose == "drag_horiz") else 0.16
+            self.turn_progress = min(1.0, self.turn_progress + dt / dur)
             if not self.turn_swapped and self.turn_progress >= 0.5:
                 self.display_pose = self.target_pose
                 self.turn_swapped = True
@@ -480,8 +502,8 @@ class Live2DRig:
         # Pendulum & delayed secondary sway while lifted from back center of clothes!
         # Screen coords (+deg = clockwise -> bottom trails LEFT when dragging RIGHT vx > 0)
         if is_dragging:
-            swing_t = max(-15.5, min(15.5, move_vx * 0.022))
-            sway_t = max(-13.5, min(13.5, move_vx * 0.019))
+            swing_t = max(-14.5, min(14.5, move_vx * 0.020))
+            sway_t = max(-14.0, min(14.0, move_vx * 0.022))
             vy_t = max(-1.1, min(1.2, -move_vy * 0.0018))
             self.drag_kick_phase += dt * 3.1
         elif is_falling:
@@ -541,12 +563,16 @@ class Live2DRig:
         self.arm_r.step((-breath_arm - excite_arm + drag_arm_r + fall_arm_r) if enable_physics else +11.5 * db, dt)
         self.body_lean.step(wb * max(-2.2, min(2.2, move_vx * 0.024)), dt)
 
-        # Eyes track global mouse cursor (or look softly downward when picked up)
+        # Eyes track cursor — when horizontally lifted, peek slightly UPWARD right at the viewer!
         tx = look_x if enable_eye_tracking else 0.0
         ty = look_y if enable_eye_tracking else 0.0
         if db > 0.02:
-            tx = tx * (1.0 - 0.55 * db) - (sway / 18.0) * 0.45 * db
-            ty = ty * (1.0 - 0.65 * db) + (0.42 + vyp * 0.14) * db
+            if self.drag_rig_available:
+                tx = tx * (1.0 - 0.55 * db) + (-0.10 - (sway / 18.0) * 0.25) * db
+                ty = ty * (1.0 - 0.65 * db) + (-0.52 - vyp * 0.10) * db
+            else:
+                tx = tx * (1.0 - 0.55 * db) - (sway / 18.0) * 0.45 * db
+                ty = ty * (1.0 - 0.65 * db) + (0.42 + vyp * 0.14) * db
         self.eye_x.step(tx, dt)
         self.eye_y.step(ty, dt)
 
@@ -742,14 +768,189 @@ class Live2DRig:
 
         painter.restore()
 
+    def _paint_drag_rig(self, painter: QPainter, target_rect: QRectF, is_blinking: bool) -> None:
+        """Render horizontal back-up kitten-lift pose: pinched back UP, limbs/hair/tail dangling DOWN, head peeking UP at viewer."""
+        S = float(self.canvas_size)
+        P = self.meta["pivots"]
+        WP = self.meta["walk_pivots"]
+        DR = self.meta["drag_rig"]
+        nx0, ny0 = P["neck"][0] * S, P["neck"][1] * S
+
+        t = self._last_anim_time
+        sway = self.drag_sway.value
+        swing = self.drag_swing.value
+        vyp = self.drag_vy_pull.value
+        kick = math.sin(self.drag_kick_phase) * 2.2
+
+        # 1. Compose live eye-tracking head peeking slightly UPWARD right at the viewer!
+        if not is_blinking:
+            max_sx = self.meta["eye_max_shift"][0] * S
+            max_sy = self.meta["eye_max_shift"][1] * S
+            ir_dx = self.eye_x.value * max_sx
+            ir_dy = self.eye_y.value * max_sy
+
+            self._eye_buf.fill(Qt.GlobalColor.transparent)
+            ep = QPainter(self._eye_buf)
+            ep.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            ep.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            ep.drawPixmap(QPointF(ir_dx, ir_dy), self.layers["iris_left"])
+            ep.drawPixmap(QPointF(ir_dx, ir_dy), self.layers["iris_right"])
+            ep.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            ep.drawPixmap(0, 0, self.layers["eye_mask"])
+            ep.end()
+
+        self._head_buf.fill(Qt.GlobalColor.transparent)
+        hp = QPainter(self._head_buf)
+        hp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        hp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        for key, rot_val in (("ear_left", -12.0 + sway * 0.22), ("ear_right", +14.0 + sway * 0.22)):
+            px, py = P[key][0] * S, P[key][1] * S
+            hp.save()
+            hp.translate(px, py)
+            hp.rotate(rot_val)
+            hp.translate(-px, -py)
+            hp.drawPixmap(0, 0, self.layers[key])
+            hp.restore()
+
+        if is_blinking:
+            hp.drawPixmap(0, 0, self.layers["head_blink"])
+        else:
+            hp.drawPixmap(0, 0, self.layers["sclera"])
+            hp.drawImage(0, 0, self._eye_buf)
+            hp.drawPixmap(0, 0, self.layers["head_overlay"])
+
+        if self.mouth_open_amt < 0.20:
+            hp.drawPixmap(0, 0, self.layers["mouth_closed"])
+        else:
+            mx, my = P["mouth"][0] * S, P["mouth"][1] * S
+            hp.save()
+            hp.translate(mx, my)
+            hp.scale(1.0, self.mouth_open_amt)
+            hp.translate(-mx, -my)
+            hp.drawPixmap(0, 0, self.layers["mouth_open"])
+            hp.restore()
+        hp.end()
+
+        def draw_part(layer_key: str, src_px: float, src_py: float, dst_x: float, dst_y: float, deg: float, sx: float = 1.0, sy: float = 1.0) -> None:
+            painter.save()
+            painter.translate(dst_x, dst_y)
+            painter.rotate(deg)
+            if sx != 1.0 or sy != 1.0:
+                painter.scale(sx, sy)
+            painter.translate(-src_px, -src_py)
+            painter.drawPixmap(0, 0, self.layers[layer_key])
+            painter.restore()
+
+        # 2. Enter 384x384 canvas space & pendulum-swing around pinched back-center cloth apex!
+        painter.save()
+        cx = target_rect.center().x()
+        by = target_rect.bottom()
+        painter.translate(cx, by)
+        painter.scale(self._turn_scale_x(), 1.0)
+        painter.translate(-target_rect.width() / 2.0, -target_rect.height())
+        painter.scale(target_rect.width() / S, target_rect.height() / S)
+
+        sc_x, sc_y = DR["scruff"][0] * S, DR["scruff"][1] * S
+        painter.translate(sc_x, sc_y)
+        painter.rotate(swing)
+        if abs(vyp) > 0.01:
+            painter.scale(1.0 - vyp * 0.012, 1.0 + vyp * 0.024)
+        painter.translate(-sc_x, -sc_y)
+
+        neck_x, neck_y = DR["neck_dst"][0] * S, DR["neck_dst"][1] * S + vyp * 1.8
+        hs = float(DR["head_scale"])
+        head_deg = float(DR["head_base_deg"]) + sway * 0.26 + math.sin(t * 1.8) * 1.4
+        limb_sy = 1.0 + max(-0.02, min(0.04, vyp * 0.025))
+
+        # Back-to-front layered horizontal dangling body:
+        # 1. Drooping sky-blue fish tail at rear left
+        draw_part(
+            "w_tail",
+            WP["tail"][0] * S, WP["tail"][1] * S,
+            DR["tail_dst"][0] * S, DR["tail_dst"][1] * S,
+            float(DR["tail_base_deg"]) + sway * 1.15 + math.sin(t * 2.3) * 2.5,
+        )
+
+        # 2. Back leg dangling straight down under rear skirt
+        draw_part(
+            "w_leg_back",
+            WP["leg_back"][0] * S, WP["leg_back"][1] * S,
+            DR["leg_back_dst"][0] * S, DR["leg_back_dst"][1] * S + vyp * 1.5,
+            float(DR["leg_back_base_deg"]) + sway * 1.15 - kick * 0.9,
+            1.0, limb_sy,
+        )
+
+        # 3. Back arm dangling straight down under front chest
+        draw_part(
+            "w_arm_back",
+            WP["arm_back"][0] * S, WP["arm_back"][1] * S,
+            DR["arm_back_dst"][0] * S, DR["arm_back_dst"][1] * S + vyp * 1.4,
+            float(DR["arm_back_base_deg"]) + sway * 1.05 - math.sin(t * 2.5 + 0.5) * 1.8,
+            1.0, limb_sy,
+        )
+
+        # 4. Both long blonde twintails hanging straight vertically down from drooped head ties
+        hrad = math.radians(head_deg)
+        ch, sh = math.cos(hrad), math.sin(hrad)
+        for pkey, base_key, lag, micro in (
+            ("twintail_left", "twintail_l_base_deg", 1.32, math.sin(t * 2.1) * 1.8),
+            ("twintail_right", "twintail_r_base_deg", 1.22, -math.sin(t * 2.1 + 0.6) * 1.8),
+        ):
+            px0, py0 = P[pkey][0] * S, P[pkey][1] * S
+            dx0, dy0 = (px0 - nx0) * hs, (py0 - ny0) * hs
+            rx = neck_x + dx0 * ch - dy0 * sh
+            ry = neck_y + dx0 * sh + dy0 * ch + 2.0
+            draw_part(pkey, px0, py0, rx, ry, float(DR[base_key]) + sway * lag + micro, 0.85, 0.88 * limb_sy)
+
+        # 5. Front leg dangling straight down under rear skirt
+        draw_part(
+            "w_leg_front",
+            WP["leg_front"][0] * S, WP["leg_front"][1] * S,
+            DR["leg_front_dst"][0] * S, DR["leg_front_dst"][1] * S + vyp * 1.6,
+            float(DR["leg_front_base_deg"]) + sway * 1.25 + kick,
+            1.0, limb_sy,
+        )
+
+        # 6. Front arm dangling straight down clearly beneath shoulder/chest
+        draw_part(
+            "w_arm_front",
+            WP["arm_front"][0] * S, WP["arm_front"][1] * S,
+            DR["arm_front_dst"][0] * S, DR["arm_front_dst"][1] * S + vyp * 1.5,
+            float(DR["arm_front_base_deg"]) + sway * 1.15 + math.sin(t * 2.5) * 1.8,
+            1.0, limb_sy,
+        )
+
+        # 7. Horizontal back-up pinched sailor dress torso!
+        painter.drawPixmap(0, 0, self.layers["d_torso"])
+
+        # 8. Head hanging at front end, tilted slightly UP looking right at viewer!
+        painter.save()
+        painter.translate(neck_x, neck_y)
+        painter.rotate(head_deg)
+        painter.scale(hs, hs)
+        painter.translate(-nx0, -ny0)
+        painter.drawImage(0, 0, self._head_buf)
+        painter.restore()
+
+        painter.restore()
+
     def paint(
         self,
         painter: QPainter,
         target_rect: QRectF,
         is_blinking: bool,
     ) -> None:
-        """Render either 3/4 side-profile walking rig or Front Live2D rig with smooth turn-around."""
+        """Render horizontal lifted drag rig, 3/4 side walking rig, or Front Live2D rig."""
         if not self.available:
+            return
+
+        if self.drag_rig_available and self.display_pose == "drag_horiz":
+            self._paint_drag_rig(
+                painter=painter,
+                target_rect=target_rect,
+                is_blinking=is_blinking,
+            )
             return
 
         if self.walk_rig_available and self.display_pose in ("walk_right", "walk_left"):
@@ -1471,9 +1672,10 @@ class SabaDesktopPet(QWidget):
         move_vy = 0.0
 
         if self.state == "drag":
-            # Smoothly ease grab anchor right to the center of her back clothes (scruff)!
-            scruff_ox = self.width() / 2.0 + (Live2DRig.SCRUFF_X - 0.5) * self.sprite_size
-            scruff_oy = self.top_pad + Live2DRig.SCRUFF_Y * self.sprite_size
+            # Smoothly ease grab anchor right to the exact pinched cloth peak on her horizontal back!
+            sc_fx, sc_fy = self.rig.drag_scruff_frac()
+            scruff_ox = self.width() / 2.0 + (sc_fx - 0.5) * self.sprite_size
+            scruff_oy = self.top_pad + sc_fy * self.sprite_size
             ease = min(1.0, dt * 15.0)
             self.drag_offset_f.setX(self.drag_offset_f.x() + (scruff_ox - self.drag_offset_f.x()) * ease)
             self.drag_offset_f.setY(self.drag_offset_f.y() + (scruff_oy - self.drag_offset_f.y()) * ease)
