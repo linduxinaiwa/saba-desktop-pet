@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Desktop Pet"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -61,9 +61,9 @@ SIZE_PRESETS = {
 QUOTES = {
     "zh_en": {
         "greet": [
-            "yoho! 🐟 Live2D 物理版 Saba 上线啦！",
+            "yoho! 🐟 我是 Saba！",
             "yoho!! 移动鼠标看看，鱼鱼会盯着你哦~ 👀🐟",
-            "灯塔守望员 v2.0 报到！尾巴和双马尾都会动啦~",
+            "灯塔守望员 v2.1 报到！走路和甩尾巴更自然啦~",
         ],
         "idle": [
             "yoho! 🐟",
@@ -119,7 +119,7 @@ QUOTES = {
     },
     "en": {
         "greet": [
-            "yoho! 🐟 Live2D physics Saba reporting in!",
+            "yoho! 🐟 Live2D Saba reporting in!",
             "yoho!! Move your mouse — this fish is watching~ 👀🐟",
         ],
         "idle": [
@@ -266,13 +266,17 @@ def save_config(cfg: dict) -> None:
 
 
 class Live2DRig:
-    """Pre-cached layered 2.5D rig with clipped eye tracking, head parallax & spring physics."""
+    """Pre-cached full-body skeletal 2.5D rig with natural walk, smooth mouth & spring physics."""
 
     LAYER_NAMES = [
         "tail",
         "twintail_left",
         "twintail_right",
-        "body",
+        "torso",
+        "arm_left",
+        "arm_right",
+        "leg_left",
+        "leg_right",
         "ear_left",
         "ear_right",
         "sclera",
@@ -280,6 +284,7 @@ class Live2DRig:
         "iris_right",
         "head_overlay",
         "head_blink",
+        "mouth_open",
         "mouth_closed",
         "eye_mask",
     ]
@@ -290,19 +295,32 @@ class Live2DRig:
         self.meta: dict = {}
         self.canvas_size = 384
 
-        # Reusable offscreen compositing buffer (zero per-frame allocation!)
+        # Reusable offscreen compositing buffers (zero per-frame allocation!)
         self._eye_buf = QImage(384, 384, QImage.Format.Format_ARGB32_Premultiplied)
         self._head_buf = QImage(384, 384, QImage.Format.Format_ARGB32_Premultiplied)
 
-        # Physics springs
+        # Physics springs for head, eyes, ears, hair, tail, and limbs
         self.eye_x = SpringJoint(stiffness=160.0, damping=18.0, clamp=1.0)
         self.eye_y = SpringJoint(stiffness=160.0, damping=18.0, clamp=1.0)
         self.head_rot = SpringJoint(stiffness=75.0, damping=11.5, clamp=9.0)
         self.ear_l = SpringJoint(stiffness=120.0, damping=9.0, clamp=15.0)
         self.ear_r = SpringJoint(stiffness=115.0, damping=9.0, clamp=15.0)
-        self.tw_l = SpringJoint(stiffness=46.0, damping=5.4, clamp=24.0)
-        self.tw_r = SpringJoint(stiffness=42.0, damping=5.2, clamp=24.0)
-        self.tail = SpringJoint(stiffness=58.0, damping=6.2, clamp=26.0)
+        self.tw_l = SpringJoint(stiffness=48.0, damping=5.8, clamp=24.0)
+        self.tw_r = SpringJoint(stiffness=44.0, damping=5.6, clamp=24.0)
+        self.tail = SpringJoint(stiffness=58.0, damping=6.4, clamp=26.0)
+        self.arm_l = SpringJoint(stiffness=115.0, damping=12.5, clamp=24.0)
+        self.arm_r = SpringJoint(stiffness=115.0, damping=12.5, clamp=24.0)
+        self.leg_l = SpringJoint(stiffness=130.0, damping=13.5, clamp=18.0)
+        self.leg_r = SpringJoint(stiffness=130.0, damping=13.5, clamp=18.0)
+        self.body_lean = SpringJoint(stiffness=85.0, damping=12.0, clamp=5.0)
+
+        # Smooth walking stride & mouth envelope state
+        self.walk_blend = 0.0
+        self.stride_phase = 0.0
+        self.leg_l_lift = 0.0
+        self.leg_r_lift = 0.0
+        self.walk_bob = 0.0
+        self.mouth_open_amt = 0.0
 
         self.ear_twitch_timer = random.uniform(2.2, 5.0)
         self.excited_timer = 0.0
@@ -334,18 +352,20 @@ class Live2DRig:
 
     def trigger_excited(self, duration: float = 2.4) -> None:
         self.excited_timer = max(self.excited_timer, duration)
-        self.ear_l.impulse(-130.0)
-        self.ear_r.impulse(130.0)
-        self.tail.impulse(180.0)
-        self.tw_l.impulse(-95.0)
-        self.tw_r.impulse(95.0)
+        self.ear_l.impulse(-125.0)
+        self.ear_r.impulse(125.0)
+        self.tail.impulse(175.0)
+        self.tw_l.impulse(-90.0)
+        self.tw_r.impulse(90.0)
+        self.arm_l.impulse(120.0)
+        self.arm_r.impulse(-120.0)
 
     def trigger_landing_impulse(self, vx: float = 0.0) -> None:
-        self.tw_l.impulse(-160.0 - vx * 0.25)
-        self.tw_r.impulse(160.0 - vx * 0.25)
-        self.tail.impulse(170.0)
-        self.ear_l.impulse(95.0)
-        self.ear_r.impulse(-95.0)
+        self.tw_l.impulse(-150.0 - vx * 0.25)
+        self.tw_r.impulse(150.0 - vx * 0.25)
+        self.tail.impulse(160.0)
+        self.ear_l.impulse(90.0)
+        self.ear_r.impulse(-90.0)
 
     def update(
         self,
@@ -353,7 +373,9 @@ class Live2DRig:
         anim_time: float,
         look_x: float,
         look_y: float,
-        body_vx: float,
+        move_vx: float,
+        is_walking: bool,
+        is_talking: bool,
         enable_eye_tracking: bool,
         enable_physics: bool,
     ) -> None:
@@ -363,7 +385,51 @@ class Live2DRig:
         if self.excited_timer > 0:
             self.excited_timer = max(0.0, self.excited_timer - dt)
 
-        tx = look_x if enable_eye_tracking else 0.0
+        # Smooth natural open/close mouth envelope (zero jarring snap!)
+        if is_talking:
+            # Multi-harmonic smooth talking cadence
+            syllable = abs(math.sin(anim_time * 9.5)) * (0.62 + 0.38 * math.sin(anim_time * 4.1))
+            target_mouth = 0.14 + 0.86 * max(0.0, min(1.0, syllable))
+        elif self.excited_timer > 0.2:
+            target_mouth = 0.88
+        else:
+            target_mouth = 0.0
+        self.mouth_open_amt += (target_mouth - self.mouth_open_amt) * min(1.0, dt * 18.0)
+
+        # Smooth walk blend & distance-coupled stride phase so feet never slide
+        target_blend = 1.0 if is_walking else 0.0
+        self.walk_blend += (target_blend - self.walk_blend) * min(1.0, dt * 7.0)
+        if self.walk_blend > 0.02:
+            speed_mag = max(45.0, abs(move_vx))
+            self.stride_phase += speed_mag * dt * 0.088
+
+        s = math.sin(self.stride_phase)
+        c = math.cos(self.stride_phase)
+        wb = self.walk_blend
+
+        # Natural gentle leg stride & alternating foot lift
+        target_leg_l = wb * (s * 11.5)
+        target_leg_r = wb * (-s * 11.5)
+        self.leg_l.step(target_leg_l, dt)
+        self.leg_r.step(target_leg_r, dt)
+        self.leg_l_lift = wb * max(0.0, c) * 4.2
+        self.leg_r_lift = wb * max(0.0, -c) * 4.2
+        self.walk_bob = wb * abs(s) * 3.8
+
+        # Natural gentle opposite-phase arm swing (biased outward so arms never clip into skirt!)
+        breath_arm = math.sin(anim_time * 2.2) * 1.8
+        excite_arm = 11.0 if self.excited_timer > 0.3 else 0.0
+        target_arm_l = wb * (3.5 + s * 10.5) + breath_arm + excite_arm
+        target_arm_r = wb * (-3.5 + s * 10.5) - breath_arm - excite_arm
+        self.arm_l.step(target_arm_l, dt)
+        self.arm_r.step(target_arm_r, dt)
+
+        # Subtle forward walking lean
+        lean_target = wb * max(-2.6, min(2.6, move_vx * 0.028))
+        self.body_lean.step(lean_target, dt)
+
+        # Eyes track mouse cursor (and glance naturally ahead while walking)
+        tx = look_x if enable_eye_tracking else (max(-0.5, min(0.5, move_vx * 0.008)) if is_walking else 0.0)
         ty = look_y if enable_eye_tracking else 0.0
         self.eye_x.step(tx, dt)
         self.eye_y.step(ty, dt)
@@ -377,9 +443,9 @@ class Live2DRig:
             self.tail.step(0.0, dt)
             return
 
-        # Natural subtle head tilt following cursor + gentle idle sway
-        idle_head = math.sin(anim_time * 1.4) * 1.4
-        target_head = idle_head + (tx * 6.2 + ty * 1.2 if enable_eye_tracking else 0.0)
+        # Natural subtle head tilt following cursor + gentle walking cadence
+        idle_head = math.sin(anim_time * 1.4) * 1.3 + wb * (s * 2.0)
+        target_head = idle_head + (tx * 5.8 + ty * 1.1 if enable_eye_tracking else 0.0)
         prev_head = self.head_rot.value
         cur_head = self.head_rot.step(target_head, dt)
         head_vel = (cur_head - prev_head) / max(0.001, dt)
@@ -389,35 +455,36 @@ class Live2DRig:
         if self.ear_twitch_timer <= 0:
             self.ear_twitch_timer = random.uniform(2.6, 6.0)
             if random.random() < 0.5:
-                self.ear_l.impulse(random.choice([-110.0, 95.0]))
+                self.ear_l.impulse(random.choice([-105.0, 90.0]))
             else:
-                self.ear_r.impulse(random.choice([-95.0, 110.0]))
+                self.ear_r.impulse(random.choice([-90.0, 105.0]))
 
-        ear_bias = -ty * 3.5 if enable_eye_tracking else 0.0
-        self.ear_l.step(math.sin(anim_time * 2.1) * 1.8 - ear_bias - cur_head * 0.25, dt)
-        self.ear_r.step(math.sin(anim_time * 2.3 + 0.7) * 1.8 + ear_bias - cur_head * 0.25, dt)
+        ear_bias = -ty * 3.2 if enable_eye_tracking else 0.0
+        self.ear_l.step(math.sin(anim_time * 2.1) * 1.6 - ear_bias - cur_head * 0.25 + wb * (s * 2.2), dt)
+        self.ear_r.step(math.sin(anim_time * 2.3 + 0.7) * 1.6 + ear_bias - cur_head * 0.25 - wb * (s * 2.2), dt)
 
-        # Flowing twintails: gentle ocean breeze + head inertia + motion drag
-        breeze = math.sin(anim_time * 1.9) * 3.8 + math.sin(anim_time * 3.3) * 1.4
-        inertia = max(-14.0, min(14.0, -body_vx * 0.045 - head_vel * 0.14))
-        self.tw_l.step(breeze + inertia, dt)
-        self.tw_r.step(math.sin(anim_time * 1.9 - 0.55) * 4.0 + inertia * 1.05, dt)
+        # Twintails trail smoothly behind horizontal walking velocity + gentle stride bounce + breeze!
+        breeze = math.sin(anim_time * 1.9) * 3.2 + wb * (c * 3.4)
+        move_drag = max(-13.0, min(13.0, -move_vx * 0.095 - head_vel * 0.12))
+        self.tw_l.step(breeze + move_drag, dt)
+        self.tw_r.step(math.sin(anim_time * 1.9 - 0.55) * 3.4 + wb * (-c * 3.2) + move_drag * 1.05, dt)
 
-        # Big sky-blue fish tail: lazy sway normally, rapid happy wag when excited!
+        # Big sky-blue fish tail wags rhythmically while strolling & excitedly when patted!
         if self.excited_timer > 0:
             tail_target = math.sin(anim_time * 13.5) * 18.0
+        elif wb > 0.15:
+            tail_target = s * 11.0 + move_drag * 0.45
         else:
-            tail_target = math.sin(anim_time * 2.7) * 8.5 + math.sin(anim_time * 5.4) * 2.2
-        self.tail.step(tail_target + inertia * 0.5, dt)
+            tail_target = math.sin(anim_time * 2.7) * 8.0 + math.sin(anim_time * 5.4) * 2.0
+        self.tail.step(tail_target, dt)
 
     def paint(
         self,
         painter: QPainter,
         target_rect: QRectF,
         is_blinking: bool,
-        is_talking_closed: bool,
     ) -> None:
-        """Render full Live2D layered rig inside target_rect (foot-anchored by caller)."""
+        """Render full-body Live2D layered skeletal rig inside target_rect."""
         if not self.available:
             return
 
@@ -425,7 +492,7 @@ class Live2DRig:
         P = self.meta["pivots"]
         nx, ny = P["neck"][0] * S, P["neck"][1] * S
 
-        # 1. Compose clipped eye layer into reusable _eye_buf (zero alloc!)
+        # 1. Compose clipped eye layer into reusable _eye_buf
         if not is_blinking:
             max_sx = self.meta["eye_max_shift"][0] * S
             max_sy = self.meta["eye_max_shift"][1] * S
@@ -442,13 +509,12 @@ class Live2DRig:
             ep.drawPixmap(0, 0, self.layers["eye_mask"])
             ep.end()
 
-        # 2. Compose head group into reusable _head_buf (ears + eyes + face + 2.5D parallax)
+        # 2. Compose head group into reusable _head_buf (ears + eyes + face + smooth open/close mouth!)
         self._head_buf.fill(Qt.GlobalColor.transparent)
         hp = QPainter(self._head_buf)
         hp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         hp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
-        # Counter-parallax on ears so head turn feels 2.5D!
         ear_px_off = -self.eye_x.value * 2.2
         for key, rot_val in (("ear_left", self.ear_l.value), ("ear_right", self.ear_r.value)):
             px, py = P[key][0] * S, P[key][1] * S
@@ -466,14 +532,28 @@ class Live2DRig:
             hp.drawImage(0, 0, self._eye_buf)
             hp.drawPixmap(0, 0, self.layers["head_overlay"])
 
-        if is_talking_closed:
+        # Natural continuous open/close mouth anchored cleanly at upper lip!
+        if self.mouth_open_amt < 0.20:
             hp.drawPixmap(0, 0, self.layers["mouth_closed"])
+        else:
+            mx, my = P["mouth"][0] * S, P["mouth"][1] * S
+            hp.save()
+            hp.translate(mx, my)
+            hp.scale(1.0, self.mouth_open_amt)
+            hp.translate(-mx, -my)
+            hp.drawPixmap(0, 0, self.layers["mouth_open"])
+            hp.restore()
         hp.end()
 
-        # 3. Paint full rig scaled cleanly into target_rect
+        # 3. Paint full articulated rig scaled cleanly into target_rect
         painter.save()
         painter.translate(target_rect.topLeft())
         painter.scale(target_rect.width() / S, target_rect.height() / S)
+
+        # Gentle walking body bob & subtle forward lean around hips/feet
+        painter.translate(S * 0.5, S - 14.0 - self.walk_bob)
+        painter.rotate(self.body_lean.value)
+        painter.translate(-S * 0.5, -(S - 14.0))
 
         # Back layer 1: Big blue fish tail
         tx, ty = P["tail"][0] * S, P["tail"][1] * S
@@ -484,7 +564,7 @@ class Live2DRig:
         painter.drawPixmap(0, 0, self.layers["tail"])
         painter.restore()
 
-        # Back layer 2: Left & right twintails anchored to tilted head's red-white ties!
+        # Back layer 2: Twintails anchored to rotated head life-ring ties
         head_deg = self.head_rot.value
         rad = math.radians(head_deg)
         cos_h, sin_h = math.cos(rad), math.sin(rad)
@@ -500,10 +580,33 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Middle layer: Body (sailor dress, arms, legs, sandals)
-        painter.drawPixmap(0, 0, self.layers["body"])
+        # Limb layer 1: Articulated left & right legs (behind dress ruffle hem!)
+        for key, deg, lift in (
+            ("leg_left", self.leg_l.value, self.leg_l_lift),
+            ("leg_right", self.leg_r.value, self.leg_r_lift),
+        ):
+            px, py = P[key][0] * S, P[key][1] * S
+            painter.save()
+            painter.translate(px, py - lift)
+            painter.rotate(deg)
+            painter.translate(-px, -py)
+            painter.drawPixmap(0, 0, self.layers[key])
+            painter.restore()
 
-        # Top layer: Head group pivoting around neck
+        # Limb layer 2: Articulated left & right arms (behind sailor collar shoulder caps!)
+        for key, deg in (("arm_left", self.arm_l.value), ("arm_right", self.arm_r.value)):
+            px, py = P[key][0] * S, P[key][1] * S
+            painter.save()
+            painter.translate(px, py)
+            painter.rotate(deg)
+            painter.translate(-px, -py)
+            painter.drawPixmap(0, 0, self.layers[key])
+            painter.restore()
+
+        # Torso & sailor sundress layer
+        painter.drawPixmap(0, 0, self.layers["torso"])
+
+        # Top layer: Head group pivoting smoothly around neck
         painter.save()
         painter.translate(nx, ny)
         painter.rotate(head_deg)
@@ -1031,7 +1134,7 @@ class SabaDesktopPet(QWidget):
                 alive.append(p)
         self.particles = alive
 
-        if self.state == "idle":
+        if self.state in ("idle", "walk"):
             if self.blink_active_timer > 0:
                 self.blink_active_timer -= dt
             else:
@@ -1059,6 +1162,7 @@ class SabaDesktopPet(QWidget):
         fy = self.floor_y()
         min_x = float(area.left() - self.side_pad + 12)
         max_x = float(area.right() - self.width() + self.side_pad - 12)
+        prev_x = self.pos_x
 
         if self.state == "drag":
             target_angle = max(-22.0, min(22.0, -self.vx * 0.032))
@@ -1107,21 +1211,16 @@ class SabaDesktopPet(QWidget):
                 if abs(dx) > 48.0:
                     self.state = "walk"
                     self.facing_right = dx > 0
-                    speed = min(200.0, 95.0 + abs(dx) * 0.35)
+                    speed = min(155.0, 72.0 + abs(dx) * 0.28)
                     self.pos_x += math.copysign(speed * dt, dx)
                     self.pos_x = max(min_x, min(max_x, self.pos_x))
-                    self.walk_frame_timer += dt
-                    if self.walk_frame_timer >= 0.21:
-                        self.walk_frame_timer = 0.0
-                        self.walk_frame = 1 - self.walk_frame
                 else:
                     if self.state != "idle":
                         self.state = "idle"
                         self.state_timer = 3.0
-                        self.rig.trigger_landing_impulse(0.0)
             else:
                 if self.state == "walk":
-                    speed = 86.0
+                    speed = 74.0
                     self.pos_x += (speed if self.facing_right else -speed) * dt
                     if self.pos_x <= min_x:
                         self.pos_x = min_x
@@ -1129,10 +1228,6 @@ class SabaDesktopPet(QWidget):
                     elif self.pos_x >= max_x:
                         self.pos_x = max_x
                         self.facing_right = False
-                    self.walk_frame_timer += dt
-                    if self.walk_frame_timer >= 0.23:
-                        self.walk_frame_timer = 0.0
-                        self.walk_frame = 1 - self.walk_frame
 
                 elif self.state == "sleep":
                     self.sleep_zzz_timer -= dt
@@ -1146,14 +1241,17 @@ class SabaDesktopPet(QWidget):
 
             self.move(int(round(self.pos_x)), int(round(self.pos_y)))
 
-        # Step Live2D eye-tracking & spring physics smoothly every frame!
+        # Step full-body Live2D skeletal rig & physics smoothly every frame!
+        move_vx = self.vx if self.state in ("drag", "fall") else (self.pos_x - prev_x) / dt
         lx, ly = self._compute_cursor_look()
         self.rig.update(
             dt=dt,
             anim_time=self.anim_time,
             look_x=lx,
             look_y=ly,
-            body_vx=self.vx,
+            move_vx=move_vx,
+            is_walking=(self.state == "walk"),
+            is_talking=(bool(self.bubble_text) and self.bubble_timer > 0.25),
             enable_eye_tracking=self.eye_tracking,
             enable_physics=self.live_physics,
         )
@@ -1182,21 +1280,27 @@ class SabaDesktopPet(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
+        use_rig = (
+            self.state in ("idle", "walk")
+            and self.rig.available
+            and (self.eye_tracking or self.live_physics)
+        )
+
         sx = 1.0
         sy = 1.0
         dy = 0.0
         rot = self.swing_angle
 
-        if self.state == "idle":
+        if self.state == "idle" or (self.state == "walk" and use_rig):
             breath = math.sin(self.anim_time * 2.6)
-            sy = 1.0 + breath * 0.014
-            sx = 1.0 - breath * 0.009
+            sy = 1.0 + breath * 0.013
+            sx = 1.0 - breath * 0.008
         elif self.state == "walk":
             step_wave = abs(math.sin(self.anim_time * 9.2))
-            dy = -step_wave * 7.5
-            rot = (2.6 if self.facing_right else -2.6) * math.sin(self.anim_time * 9.2)
-            sy = 1.0 + step_wave * 0.025
-            sx = 1.0 - step_wave * 0.018
+            dy = -step_wave * 6.5
+            rot = (2.4 if self.facing_right else -2.4) * math.sin(self.anim_time * 9.2)
+            sy = 1.0 + step_wave * 0.022
+            sx = 1.0 - step_wave * 0.016
         elif self.state == "happy":
             jump = abs(math.sin(self.anim_time * 10.5))
             dy = -jump * 14.0
@@ -1213,8 +1317,8 @@ class SabaDesktopPet(QWidget):
 
         if self.landing_bounce > 0:
             b = math.sin(self.landing_bounce * math.pi * 5.0) * self.landing_bounce
-            sx *= 1.0 + b * 0.32
-            sy *= 1.0 - b * 0.28
+            sx *= 1.0 + b * 0.30
+            sy *= 1.0 - b * 0.26
 
         cx = self.width() / 2.0
         foot_y = self.top_pad + self.sprite_size
@@ -1243,18 +1347,11 @@ class SabaDesktopPet(QWidget):
                 self.sprite_size,
                 self.sprite_size,
             )
-            # Use full Live2D layered rig in idle state!
-            if self.state == "idle" and self.rig.available and (self.eye_tracking or self.live_physics):
-                is_talk_closed = (
-                    bool(self.bubble_text)
-                    and self.bubble_timer > 0.35
-                    and (int(self.anim_time * 6.5) % 2 == 1)
-                )
+            if use_rig:
                 self.rig.paint(
                     painter=painter,
                     target_rect=target,
                     is_blinking=(self.blink_active_timer > 0),
-                    is_talking_closed=is_talk_closed,
                 )
             else:
                 pm = self._current_pixmap()
