@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """
-Sameko Saba Q-Version Desktop Pet for Windows (PyQt6)
-Classic Sailor Outfit Edition + Kaniki Red Crab Companion
+Sameko Saba Q-Version Desktop Pet for Windows (PyQt6) — v2.0 Live2D Physics Edition
+Classic Sailor Outfit + Live2D Layered Eye/Head Tracking & Spring Physics + Kaniki Red Crab
 
 Features:
 - True 32-bit per-pixel transparent always-on-top frameless Windows pet
-- Walks atop the Windows taskbar with smooth 60 FPS breathing, blinking & bouncy stride
-- Interactive drag-and-drop with pendulum tilt physics, gravity fall, and landing bounce
-- Headpat reactions, iconic Saba quotes (bilingual / English / off), floating particles
+- Live2D-style layered rig:
+  * Global real-time eye tracking following your Windows mouse cursor anywhere on screen
+  * Smooth 2.5D head tilt & ear counter-parallax toward the mouse cursor
+  * Independent 2nd-order spring-damper physics on both twintails, big blue fish tail, and fluffy ears
+  * Seamless blinking + cute talking lip-sync when speech bubbles appear
+- Walks atop the Windows taskbar, smug ':3' sitting, cozy sleeping with floating Zzz
+- Interactive drag-and-drop with collar pendulum swing, gravity fall, and landing impulse into hair/tail springs
 - Summonable / persistent Kaniki red crab companion scuttling across the taskbar
-- Follow-cursor mode, size presets + scroll wheel zoom, lighthouse Pomodoro / hydration timer
-- Windows system tray icon + right-click context menu + persistent JSON settings
+- Fully non-blocking async context menu (menu.popup) + pre-cached rendering so UI never freezes
+- Windows system tray icon + Lighthouse Pomodoro / hydration reminder + persistent JSON settings
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from PyQt6.QtGui import (
     QFontMetrics,
     QGuiApplication,
     QIcon,
+    QImage,
     QPainter,
     QPainterPath,
     QPen,
@@ -45,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Desktop Pet"
-APP_VERSION = "1.0.0"
+APP_VERSION = "2.0.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -56,9 +61,9 @@ SIZE_PRESETS = {
 QUOTES = {
     "zh_en": {
         "greet": [
-            "yoho! 🐟 我是 Saba！",
-            "yoho!! 灯塔守望员已上线 🐟",
-            "鱼鱼来桌面报到啦~ yoho!",
+            "yoho! 🐟 Live2D 物理版 Saba 上线啦！",
+            "yoho!! 移动鼠标看看，鱼鱼会盯着你哦~ 👀🐟",
+            "灯塔守望员 v2.0 报到！尾巴和双马尾都会动啦~",
         ],
         "idle": [
             "yoho! 🐟",
@@ -77,7 +82,7 @@ QUOTES = {
             "嘿嘿~ 再摸摸鱼头！💙",
             "I'm a certified happy fish! 🐟",
             "Pey-pah-boat! ⛵✨",
-            "呜哇~ 舒服~ 🐟💙",
+            "呜哇~ 舒服~ 尾巴停不下来了 🐟💙",
             "蟹哥最好啦！yoho! 🦀",
         ],
         "drag": [
@@ -114,8 +119,8 @@ QUOTES = {
     },
     "en": {
         "greet": [
-            "yoho! 🐟 i'm saba the fish!",
-            "yoho!! lighthouse keeper reporting in! 🐟",
+            "yoho! 🐟 Live2D physics Saba reporting in!",
+            "yoho!! Move your mouse — this fish is watching~ 👀🐟",
         ],
         "idle": [
             "yoho! 🐟",
@@ -174,7 +179,7 @@ def resource_path(relative: str) -> Path:
 
 
 def config_path() -> Path:
-    """Return a writable config.json path (AppData on Windows if script dir is read-only)."""
+    """Return a writable config.json path (AppData on Windows for packaged EXE)."""
     if hasattr(sys, "_MEIPASS"):
         appdata = os.environ.get("APPDATA")
         if appdata:
@@ -203,6 +208,32 @@ class Particle:
     max_life: float
 
 
+@dataclass
+class SpringJoint:
+    """2nd-order damped harmonic oscillator for smooth secondary physics."""
+
+    value: float = 0.0
+    velocity: float = 0.0
+    stiffness: float = 90.0
+    damping: float = 11.0
+    clamp: float = 24.0
+
+    def impulse(self, dv: float) -> None:
+        self.velocity += dv
+
+    def step(self, target: float, dt: float) -> float:
+        acc = (target - self.value) * self.stiffness - self.velocity * self.damping
+        self.velocity += acc * dt
+        self.value += self.velocity * dt
+        if self.value > self.clamp:
+            self.value = self.clamp
+            self.velocity *= -0.25
+        elif self.value < -self.clamp:
+            self.value = -self.clamp
+            self.velocity *= -0.25
+        return self.value
+
+
 def load_config() -> dict:
     defaults = {
         "sprite_size": SIZE_PRESETS["normal"],
@@ -210,7 +241,8 @@ def load_config() -> dict:
         "quote_mode": "zh_en",
         "behavior_mode": "auto",  # auto | follow | sit | sleep | stay
         "crab_persistent": False,
-        "sound_chime": False,
+        "eye_tracking": True,
+        "live_physics": True,
     }
     path = config_path()
     if path.exists():
@@ -231,6 +263,255 @@ def save_config(cfg: dict) -> None:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
     except Exception:
         pass
+
+
+class Live2DRig:
+    """Pre-cached layered 2.5D rig with clipped eye tracking, head parallax & spring physics."""
+
+    LAYER_NAMES = [
+        "tail",
+        "twintail_left",
+        "twintail_right",
+        "body",
+        "ear_left",
+        "ear_right",
+        "sclera",
+        "iris_left",
+        "iris_right",
+        "head_overlay",
+        "head_blink",
+        "mouth_closed",
+        "eye_mask",
+    ]
+
+    def __init__(self) -> None:
+        self.available = False
+        self.layers: Dict[str, QPixmap] = {}
+        self.meta: dict = {}
+        self.canvas_size = 384
+
+        # Reusable offscreen compositing buffer (zero per-frame allocation!)
+        self._eye_buf = QImage(384, 384, QImage.Format.Format_ARGB32_Premultiplied)
+        self._head_buf = QImage(384, 384, QImage.Format.Format_ARGB32_Premultiplied)
+
+        # Physics springs
+        self.eye_x = SpringJoint(stiffness=160.0, damping=18.0, clamp=1.0)
+        self.eye_y = SpringJoint(stiffness=160.0, damping=18.0, clamp=1.0)
+        self.head_rot = SpringJoint(stiffness=75.0, damping=11.5, clamp=9.0)
+        self.ear_l = SpringJoint(stiffness=120.0, damping=9.0, clamp=15.0)
+        self.ear_r = SpringJoint(stiffness=115.0, damping=9.0, clamp=15.0)
+        self.tw_l = SpringJoint(stiffness=46.0, damping=5.4, clamp=24.0)
+        self.tw_r = SpringJoint(stiffness=42.0, damping=5.2, clamp=24.0)
+        self.tail = SpringJoint(stiffness=58.0, damping=6.2, clamp=26.0)
+
+        self.ear_twitch_timer = random.uniform(2.2, 5.0)
+        self.excited_timer = 0.0
+        self._load()
+
+    def _load(self) -> None:
+        meta_path = resource_path("assets/rig/rig_meta.json")
+        if not meta_path.exists():
+            return
+        try:
+            with meta_path.open("r", encoding="utf-8") as f:
+                self.meta = json.load(f)
+            self.canvas_size = int(self.meta.get("canvas", 384))
+            for name in self.LAYER_NAMES:
+                p = resource_path(f"assets/rig/{name}.png")
+                pm = QPixmap(str(p))
+                if pm.isNull():
+                    return
+                self.layers[name] = pm
+            self._eye_buf = QImage(
+                self.canvas_size, self.canvas_size, QImage.Format.Format_ARGB32_Premultiplied
+            )
+            self._head_buf = QImage(
+                self.canvas_size, self.canvas_size, QImage.Format.Format_ARGB32_Premultiplied
+            )
+            self.available = True
+        except Exception:
+            self.available = False
+
+    def trigger_excited(self, duration: float = 2.4) -> None:
+        self.excited_timer = max(self.excited_timer, duration)
+        self.ear_l.impulse(-130.0)
+        self.ear_r.impulse(130.0)
+        self.tail.impulse(180.0)
+        self.tw_l.impulse(-95.0)
+        self.tw_r.impulse(95.0)
+
+    def trigger_landing_impulse(self, vx: float = 0.0) -> None:
+        self.tw_l.impulse(-160.0 - vx * 0.25)
+        self.tw_r.impulse(160.0 - vx * 0.25)
+        self.tail.impulse(170.0)
+        self.ear_l.impulse(95.0)
+        self.ear_r.impulse(-95.0)
+
+    def update(
+        self,
+        dt: float,
+        anim_time: float,
+        look_x: float,
+        look_y: float,
+        body_vx: float,
+        enable_eye_tracking: bool,
+        enable_physics: bool,
+    ) -> None:
+        if not self.available:
+            return
+
+        if self.excited_timer > 0:
+            self.excited_timer = max(0.0, self.excited_timer - dt)
+
+        tx = look_x if enable_eye_tracking else 0.0
+        ty = look_y if enable_eye_tracking else 0.0
+        self.eye_x.step(tx, dt)
+        self.eye_y.step(ty, dt)
+
+        if not enable_physics:
+            self.head_rot.step(tx * 2.5 if enable_eye_tracking else 0.0, dt)
+            self.ear_l.step(0.0, dt)
+            self.ear_r.step(0.0, dt)
+            self.tw_l.step(0.0, dt)
+            self.tw_r.step(0.0, dt)
+            self.tail.step(0.0, dt)
+            return
+
+        # Natural subtle head tilt following cursor + gentle idle sway
+        idle_head = math.sin(anim_time * 1.4) * 1.4
+        target_head = idle_head + (tx * 6.2 + ty * 1.2 if enable_eye_tracking else 0.0)
+        prev_head = self.head_rot.value
+        cur_head = self.head_rot.step(target_head, dt)
+        head_vel = (cur_head - prev_head) / max(0.001, dt)
+
+        # Spontaneous adorable ear twitches
+        self.ear_twitch_timer -= dt
+        if self.ear_twitch_timer <= 0:
+            self.ear_twitch_timer = random.uniform(2.6, 6.0)
+            if random.random() < 0.5:
+                self.ear_l.impulse(random.choice([-110.0, 95.0]))
+            else:
+                self.ear_r.impulse(random.choice([-95.0, 110.0]))
+
+        ear_bias = -ty * 3.5 if enable_eye_tracking else 0.0
+        self.ear_l.step(math.sin(anim_time * 2.1) * 1.8 - ear_bias - cur_head * 0.25, dt)
+        self.ear_r.step(math.sin(anim_time * 2.3 + 0.7) * 1.8 + ear_bias - cur_head * 0.25, dt)
+
+        # Flowing twintails: gentle ocean breeze + head inertia + motion drag
+        breeze = math.sin(anim_time * 1.9) * 3.8 + math.sin(anim_time * 3.3) * 1.4
+        inertia = max(-14.0, min(14.0, -body_vx * 0.045 - head_vel * 0.14))
+        self.tw_l.step(breeze + inertia, dt)
+        self.tw_r.step(math.sin(anim_time * 1.9 - 0.55) * 4.0 + inertia * 1.05, dt)
+
+        # Big sky-blue fish tail: lazy sway normally, rapid happy wag when excited!
+        if self.excited_timer > 0:
+            tail_target = math.sin(anim_time * 13.5) * 18.0
+        else:
+            tail_target = math.sin(anim_time * 2.7) * 8.5 + math.sin(anim_time * 5.4) * 2.2
+        self.tail.step(tail_target + inertia * 0.5, dt)
+
+    def paint(
+        self,
+        painter: QPainter,
+        target_rect: QRectF,
+        is_blinking: bool,
+        is_talking_closed: bool,
+    ) -> None:
+        """Render full Live2D layered rig inside target_rect (foot-anchored by caller)."""
+        if not self.available:
+            return
+
+        S = float(self.canvas_size)
+        P = self.meta["pivots"]
+        nx, ny = P["neck"][0] * S, P["neck"][1] * S
+
+        # 1. Compose clipped eye layer into reusable _eye_buf (zero alloc!)
+        if not is_blinking:
+            max_sx = self.meta["eye_max_shift"][0] * S
+            max_sy = self.meta["eye_max_shift"][1] * S
+            ir_dx = self.eye_x.value * max_sx
+            ir_dy = self.eye_y.value * max_sy
+
+            self._eye_buf.fill(Qt.GlobalColor.transparent)
+            ep = QPainter(self._eye_buf)
+            ep.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            ep.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            ep.drawPixmap(QPointF(ir_dx, ir_dy), self.layers["iris_left"])
+            ep.drawPixmap(QPointF(ir_dx, ir_dy), self.layers["iris_right"])
+            ep.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            ep.drawPixmap(0, 0, self.layers["eye_mask"])
+            ep.end()
+
+        # 2. Compose head group into reusable _head_buf (ears + eyes + face + 2.5D parallax)
+        self._head_buf.fill(Qt.GlobalColor.transparent)
+        hp = QPainter(self._head_buf)
+        hp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        hp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        # Counter-parallax on ears so head turn feels 2.5D!
+        ear_px_off = -self.eye_x.value * 2.2
+        for key, rot_val in (("ear_left", self.ear_l.value), ("ear_right", self.ear_r.value)):
+            px, py = P[key][0] * S, P[key][1] * S
+            hp.save()
+            hp.translate(px + ear_px_off, py)
+            hp.rotate(rot_val)
+            hp.translate(-px, -py)
+            hp.drawPixmap(0, 0, self.layers[key])
+            hp.restore()
+
+        if is_blinking:
+            hp.drawPixmap(0, 0, self.layers["head_blink"])
+        else:
+            hp.drawPixmap(0, 0, self.layers["sclera"])
+            hp.drawImage(0, 0, self._eye_buf)
+            hp.drawPixmap(0, 0, self.layers["head_overlay"])
+
+        if is_talking_closed:
+            hp.drawPixmap(0, 0, self.layers["mouth_closed"])
+        hp.end()
+
+        # 3. Paint full rig scaled cleanly into target_rect
+        painter.save()
+        painter.translate(target_rect.topLeft())
+        painter.scale(target_rect.width() / S, target_rect.height() / S)
+
+        # Back layer 1: Big blue fish tail
+        tx, ty = P["tail"][0] * S, P["tail"][1] * S
+        painter.save()
+        painter.translate(tx, ty)
+        painter.rotate(self.tail.value)
+        painter.translate(-tx, -ty)
+        painter.drawPixmap(0, 0, self.layers["tail"])
+        painter.restore()
+
+        # Back layer 2: Left & right twintails anchored to tilted head's red-white ties!
+        head_deg = self.head_rot.value
+        rad = math.radians(head_deg)
+        cos_h, sin_h = math.cos(rad), math.sin(rad)
+        for key, tw_deg in (("twintail_left", self.tw_l.value), ("twintail_right", self.tw_r.value)):
+            px, py = P[key][0] * S, P[key][1] * S
+            dx0, dy0 = px - nx, py - ny
+            rx = nx + dx0 * cos_h - dy0 * sin_h
+            ry = ny + dx0 * sin_h + dy0 * cos_h
+            painter.save()
+            painter.translate(rx, ry)
+            painter.rotate(tw_deg + head_deg * 0.45)
+            painter.translate(-px, -py)
+            painter.drawPixmap(0, 0, self.layers[key])
+            painter.restore()
+
+        # Middle layer: Body (sailor dress, arms, legs, sandals)
+        painter.drawPixmap(0, 0, self.layers["body"])
+
+        # Top layer: Head group pivoting around neck
+        painter.save()
+        painter.translate(nx, ny)
+        painter.rotate(head_deg)
+        painter.translate(-nx, -ny)
+        painter.drawImage(0, 0, self._head_buf)
+        painter.restore()
+
+        painter.restore()
 
 
 class KanikiCrabWidget(QWidget):
@@ -280,8 +561,7 @@ class KanikiCrabWidget(QWidget):
             self._snap_to_floor()
 
     def _work_area(self):
-        screen = self.pet.current_screen()
-        return screen.availableGeometry()
+        return self.pet.current_screen().availableGeometry()
 
     def _snap_to_floor(self) -> None:
         area = self._work_area()
@@ -291,7 +571,6 @@ class KanikiCrabWidget(QWidget):
     def summon(self, persistent: bool = False) -> None:
         area = self._work_area()
         saba_cx = self.pet.x() + self.pet.width() / 2.0
-        # Spawn from whichever side gives a cute entrance
         spawn_left = saba_cx > area.center().x()
         if spawn_left:
             self.pos_x = float(max(area.left() - self.width() // 2, saba_cx - 320))
@@ -338,8 +617,7 @@ class KanikiCrabWidget(QWidget):
         if self.mode in ("approach", "follow"):
             dx = target_x - self.pos_x
             if abs(dx) > 10.0:
-                step = math.copysign(min(abs(dx), speed * dt), dx)
-                self.pos_x += step
+                self.pos_x += math.copysign(min(abs(dx), speed * dt), dx)
             else:
                 if not self.greeted_saba:
                     self.greeted_saba = True
@@ -372,6 +650,7 @@ class KanikiCrabWidget(QWidget):
             self.bubble_text = "🦀 *click clack*"
             self.bubble_timer = 2.0
             self.pet.spawn_particles("♥", count=3)
+            self.pet.rig.trigger_excited(1.6)
             self.update()
         elif event.button() == Qt.MouseButton.RightButton:
             self.pet.show_context_menu(QCursor.pos())
@@ -428,7 +707,7 @@ class KanikiCrabWidget(QWidget):
 
 
 class SabaDesktopPet(QWidget):
-    """Main transparent Windows desktop pet widget for Q-version Sameko Saba."""
+    """Main transparent Windows desktop pet widget for Q-version Sameko Saba (v2.0 Live2D)."""
 
     def __init__(self) -> None:
         super().__init__(None)
@@ -436,27 +715,31 @@ class SabaDesktopPet(QWidget):
         self.sprite_size = int(self.cfg.get("sprite_size", SIZE_PRESETS["normal"]))
         self.quote_mode = str(self.cfg.get("quote_mode", "zh_en"))
         self.behavior_mode = str(self.cfg.get("behavior_mode", "auto"))
+        self.eye_tracking = bool(self.cfg.get("eye_tracking", True))
+        self.live_physics = bool(self.cfg.get("live_physics", True))
 
-        # Transparent frameless always-on-top window
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setWindowTitle(APP_NAME)
         self.apply_window_flags(bool(self.cfg.get("always_on_top", True)))
 
-        # Window icon
         icon_file = resource_path("assets/saba_icon.png")
         self.app_icon = QIcon(str(icon_file)) if icon_file.exists() else QIcon()
         if not self.app_icon.isNull():
             self.setWindowIcon(self.app_icon)
 
-        # Load sprite assets
+        # Pre-load Live2D rig + action pose sprites
+        self.rig = Live2DRig()
         self.sprites: Dict[str, QPixmap] = {}
         self.sprites_flipped: Dict[str, QPixmap] = {}
         self._load_sprites()
 
+        # Reusable non-blocking context menu (menu.popup never stalls the 60FPS loop!)
+        self._context_menu = QMenu(self)
+
         # Layout padding for speech bubble + particles + swing margin
         self.top_pad = 86
-        self.side_pad = 54
+        self.side_pad = 58
         self.bottom_pad = 10
         self._update_window_dimensions()
 
@@ -464,15 +747,15 @@ class SabaDesktopPet(QWidget):
         self.state = "idle"  # idle | walk | happy | drag | fall | sit | sleep
         self.facing_right = True
         self.anim_time = 0.0
-        self.state_timer = 3.5
+        self.state_timer = 5.0
         self.walk_frame = 0
         self.walk_frame_timer = 0.0
         self.blink_countdown = random.uniform(2.5, 4.8)
         self.blink_active_timer = 0.0
         self.landing_bounce = 0.0
         self.sleep_zzz_timer = 0.0
-        self.idle_quote_timer = random.uniform(10.0, 20.0)
-        self.crab_auto_timer = random.uniform(45.0, 90.0)
+        self.idle_quote_timer = random.uniform(12.0, 24.0)
+        self.crab_auto_timer = random.uniform(50.0, 100.0)
 
         # Physics / dragging variables
         self.pos_x = 0.0
@@ -498,7 +781,6 @@ class SabaDesktopPet(QWidget):
         self.reminder_timer.timeout.connect(self._on_reminder_finished)
         self.reminder_end_ts: Optional[float] = None
 
-        # Place on taskbar right-ish area
         self.reset_to_taskbar()
 
         # Companion Kaniki crab
@@ -506,13 +788,9 @@ class SabaDesktopPet(QWidget):
         if self.cfg.get("crab_persistent", False):
             QTimer.singleShot(900, lambda: self.crab.summon(persistent=True))
 
-        # System tray icon
         self._setup_tray()
+        QTimer.singleShot(450, lambda: self.say_category("greet", 4.2))
 
-        # Greet user
-        QTimer.singleShot(450, lambda: self.say_category("greet", 4.0))
-
-        # Main 60 FPS timer
         self.last_tick = time.perf_counter()
         self.loop_timer = QTimer(self)
         self.loop_timer.timeout.connect(self._tick)
@@ -542,7 +820,7 @@ class SabaDesktopPet(QWidget):
             self.show()
 
     def _update_window_dimensions(self) -> None:
-        win_w = max(280, self.sprite_size + self.side_pad * 2)
+        win_w = max(290, self.sprite_size + self.side_pad * 2)
         win_h = self.sprite_size + self.top_pad + self.bottom_pad
         self.resize(win_w, win_h)
 
@@ -553,7 +831,6 @@ class SabaDesktopPet(QWidget):
 
     def floor_y(self) -> float:
         area = self.current_screen().availableGeometry()
-        # Visual feet sit ~14px above bottom of 384px sprite; align snugly atop Windows taskbar!
         foot_margin = self.sprite_size * (14.0 / 384.0)
         return float(area.bottom() - self.height() + self.bottom_pad + foot_margin)
 
@@ -564,7 +841,7 @@ class SabaDesktopPet(QWidget):
         self.vx = 0.0
         self.vy = 0.0
         self.state = "idle"
-        self.state_timer = 3.0
+        self.state_timer = 4.5
         self.move(int(round(self.pos_x)), int(round(self.pos_y)))
 
     def set_sprite_size(self, new_size: int) -> None:
@@ -581,7 +858,7 @@ class SabaDesktopPet(QWidget):
             float(area.left() - self.side_pad),
             min(float(area.right() - self.width() + self.side_pad), old_cx - self.width() / 2.0),
         )
-        if self.state != "drag" and self.state != "fall":
+        if self.state not in ("drag", "fall"):
             self.pos_y = self.floor_y()
         self.move(int(round(self.pos_x)), int(round(self.pos_y)))
         self.crab.update_scale(new_size)
@@ -631,8 +908,9 @@ class SabaDesktopPet(QWidget):
     def pat_head(self) -> None:
         was_sleeping = self.state == "sleep"
         self.state = "happy"
-        self.state_timer = 1.7
+        self.state_timer = 1.25
         self.landing_bounce = 0.28
+        self.rig.trigger_excited(2.6)
         self.spawn_particles(random.choice(["♥", "✨", "🐟"]), count=6)
         self.say_category("wake" if was_sleeping else "happy", 3.4)
         self.update()
@@ -640,7 +918,8 @@ class SabaDesktopPet(QWidget):
     def on_crab_arrived(self) -> None:
         if self.state not in ("drag", "fall"):
             self.state = "happy"
-            self.state_timer = 2.0
+            self.state_timer = 1.6
+            self.rig.trigger_excited(3.2)
             self.spawn_particles("♥", count=5)
             self.spawn_particles("✨", count=3)
             self.say_category("crab_greet", 4.2)
@@ -661,7 +940,8 @@ class SabaDesktopPet(QWidget):
     def _on_reminder_finished(self) -> None:
         self.reminder_end_ts = None
         self.state = "happy"
-        self.state_timer = 3.2
+        self.state_timer = 2.6
+        self.rig.trigger_excited(4.0)
         self.spawn_particles("✨", count=8)
         self.spawn_particles("🐟", count=4)
         self.say_category("timer_done", 7.0)
@@ -676,7 +956,7 @@ class SabaDesktopPet(QWidget):
     def _choose_next_auto_state(self) -> None:
         if self.behavior_mode == "stay":
             self.state = "idle"
-            self.state_timer = 4.0
+            self.state_timer = 5.0
             return
         if self.behavior_mode == "sit":
             self.state = "sit"
@@ -687,9 +967,8 @@ class SabaDesktopPet(QWidget):
             self.state_timer = 10.0
             return
 
-        # Weighted playful autonomous behavior
         roll = random.random()
-        if roll < 0.42:
+        if roll < 0.36:
             self.state = "walk"
             area = self.current_screen().availableGeometry()
             margin = 120
@@ -699,20 +978,34 @@ class SabaDesktopPet(QWidget):
                 self.facing_right = False
             else:
                 self.facing_right = random.choice([True, False])
-            self.state_timer = random.uniform(2.8, 6.2)
-        elif roll < 0.68:
+            self.state_timer = random.uniform(2.6, 5.5)
+        elif roll < 0.74:
+            # Favor Live2D interactive idle so user enjoys eye tracking & tail physics!
             self.state = "idle"
-            self.state_timer = random.uniform(2.8, 5.5)
-        elif roll < 0.88:
+            self.state_timer = random.uniform(4.5, 8.5)
+        elif roll < 0.90:
             self.state = "sit"
-            self.state_timer = random.uniform(6.0, 11.0)
+            self.state_timer = random.uniform(5.5, 9.5)
             if random.random() < 0.45:
                 self.say_category("sit", 3.6)
         else:
             self.state = "sleep"
-            self.state_timer = random.uniform(9.0, 16.0)
+            self.state_timer = random.uniform(8.5, 14.0)
             if random.random() < 0.5:
                 self.say_category("sleep", 3.8)
+
+    def _compute_cursor_look(self) -> tuple[float, float]:
+        """Compute smooth normalized look vector [-1..1] from Saba's eyes to global mouse cursor."""
+        cursor = QCursor.pos()
+        eye_frac = self.rig.meta.get("pivots", {}).get("eye_center", [0.5, 0.39])
+        eye_gx = self.pos_x + (self.width() - self.sprite_size) / 2.0 + eye_frac[0] * self.sprite_size
+        eye_gy = self.pos_y + self.top_pad + eye_frac[1] * self.sprite_size
+        dx = float(cursor.x()) - eye_gx
+        dy = float(cursor.y()) - eye_gy
+        # Smooth saturation across desktop distance
+        lx = math.tanh(dx / 320.0)
+        ly = math.tanh(dy / 260.0)
+        return lx, ly
 
     def _tick(self) -> None:
         now = time.perf_counter()
@@ -720,28 +1013,24 @@ class SabaDesktopPet(QWidget):
         self.last_tick = now
         self.anim_time += dt
 
-        # Update bubble timer
         if self.bubble_timer > 0:
             self.bubble_timer = max(0.0, self.bubble_timer - dt)
             if self.bubble_timer <= 0:
                 self.bubble_text = ""
 
-        # Update landing bounce decay
         if self.landing_bounce > 0:
             self.landing_bounce = max(0.0, self.landing_bounce - dt * 1.4)
 
-        # Update particles
         alive: List[Particle] = []
         for p in self.particles:
             p.life += dt
             if p.life < p.max_life:
                 p.x += p.vx * dt
                 p.y += p.vy * dt
-                p.vy += 12.0 * dt  # gentle buoyant drift
+                p.vy += 12.0 * dt
                 alive.append(p)
         self.particles = alive
 
-        # Natural blinking in idle state
         if self.state == "idle":
             if self.blink_active_timer > 0:
                 self.blink_active_timer -= dt
@@ -753,14 +1042,12 @@ class SabaDesktopPet(QWidget):
         else:
             self.blink_active_timer = 0.0
 
-        # Occasional spontaneous idle chatter
         if self.state in ("idle", "walk") and not self.bubble_text:
             self.idle_quote_timer -= dt
             if self.idle_quote_timer <= 0:
                 self.idle_quote_timer = random.uniform(16.0, 32.0)
                 self.say_category("idle", 3.6)
 
-        # Occasional surprise Kaniki visit in auto mode
         if self.behavior_mode == "auto" and not self.cfg.get("crab_persistent", False):
             self.crab_auto_timer -= dt
             if self.crab_auto_timer <= 0:
@@ -773,9 +1060,7 @@ class SabaDesktopPet(QWidget):
         min_x = float(area.left() - self.side_pad + 12)
         max_x = float(area.right() - self.width() + self.side_pad - 12)
 
-        # State-specific motion & physics
         if self.state == "drag":
-            # Smooth spring-damper pendulum angle driven by cursor motion
             target_angle = max(-22.0, min(22.0, -self.vx * 0.032))
             spring_acc = (target_angle - self.swing_angle) * 55.0 - self.swing_vel * 9.0
             self.swing_vel += spring_acc * dt
@@ -798,28 +1083,28 @@ class SabaDesktopPet(QWidget):
 
             if self.pos_y >= fy:
                 self.pos_y = fy
+                impact_vx = self.vx
                 self.vy = 0.0
                 self.vx = 0.0
                 self.swing_angle = 0.0
                 self.landing_bounce = 0.36
+                self.rig.trigger_landing_impulse(impact_vx)
                 self.state = "idle"
-                self.state_timer = 1.6
+                self.state_timer = 3.2
                 self.spawn_particles("✨", count=3)
 
             self.move(int(round(self.pos_x)), int(round(self.pos_y)))
 
         else:
-            # Grounded states
             self.swing_angle *= max(0.0, 1.0 - dt * 12.0)
             if abs(self.pos_y - fy) > 1.0:
                 self.pos_y += (fy - self.pos_y) * min(1.0, dt * 14.0)
 
-            # Follow cursor mode overrides idle/walk seamlessly
-            if self.behavior_mode == "follow" and self.state not in ("happy",):
+            if self.behavior_mode == "follow" and self.state != "happy":
                 cursor_x = float(QCursor.pos().x())
                 center_x = self.pos_x + self.width() / 2.0
                 dx = cursor_x - center_x
-                if abs(dx) > 42.0:
+                if abs(dx) > 48.0:
                     self.state = "walk"
                     self.facing_right = dx > 0
                     speed = min(200.0, 95.0 + abs(dx) * 0.35)
@@ -832,7 +1117,8 @@ class SabaDesktopPet(QWidget):
                 else:
                     if self.state != "idle":
                         self.state = "idle"
-                        self.state_timer = 2.0
+                        self.state_timer = 3.0
+                        self.rig.trigger_landing_impulse(0.0)
             else:
                 if self.state == "walk":
                     speed = 86.0
@@ -860,14 +1146,23 @@ class SabaDesktopPet(QWidget):
 
             self.move(int(round(self.pos_x)), int(round(self.pos_y)))
 
-        # Tick companion crab
+        # Step Live2D eye-tracking & spring physics smoothly every frame!
+        lx, ly = self._compute_cursor_look()
+        self.rig.update(
+            dt=dt,
+            anim_time=self.anim_time,
+            look_x=lx,
+            look_y=ly,
+            body_vx=self.vx,
+            enable_eye_tracking=self.eye_tracking,
+            enable_physics=self.live_physics,
+        )
+
         self.crab.tick(dt)
         self.update()
 
     def _current_pixmap(self) -> QPixmap:
-        if self.state == "drag":
-            return self.sprites["drag"]
-        if self.state == "fall":
+        if self.state in ("drag", "fall"):
             return self.sprites["drag"]
         if self.state == "happy":
             return self.sprites["happy"]
@@ -878,7 +1173,6 @@ class SabaDesktopPet(QWidget):
         if self.state == "walk":
             key = "walk_1" if self.walk_frame == 0 else "walk_2"
             return self.sprites[key] if self.facing_right else self.sprites_flipped[key]
-        # idle
         if self.blink_active_timer > 0:
             return self.sprites["blink"]
         return self.sprites["idle"]
@@ -888,18 +1182,15 @@ class SabaDesktopPet(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
-        pm = self._current_pixmap()
-
-        # Compute squash/stretch & bouncy offsets anchored at Saba's feet (or collar when dragged)
         sx = 1.0
         sy = 1.0
         dy = 0.0
         rot = self.swing_angle
 
         if self.state == "idle":
-            breath = math.sin(self.anim_time * 2.8)
-            sy = 1.0 + breath * 0.015
-            sx = 1.0 - breath * 0.010
+            breath = math.sin(self.anim_time * 2.6)
+            sy = 1.0 + breath * 0.014
+            sx = 1.0 - breath * 0.009
         elif self.state == "walk":
             step_wave = abs(math.sin(self.anim_time * 9.2))
             dy = -step_wave * 7.5
@@ -922,8 +1213,8 @@ class SabaDesktopPet(QWidget):
 
         if self.landing_bounce > 0:
             b = math.sin(self.landing_bounce * math.pi * 5.0) * self.landing_bounce
-            sx *= 1.0 + b * 0.35
-            sy *= 1.0 - b * 0.30
+            sx *= 1.0 + b * 0.32
+            sy *= 1.0 - b * 0.28
 
         cx = self.width() / 2.0
         foot_y = self.top_pad + self.sprite_size
@@ -931,7 +1222,6 @@ class SabaDesktopPet(QWidget):
 
         painter.save()
         if self.state == "drag":
-            # Pivot around collar for authentic dangling feel!
             painter.translate(cx, collar_y)
             painter.rotate(rot)
             painter.scale(sx, sy)
@@ -941,9 +1231,9 @@ class SabaDesktopPet(QWidget):
                 self.sprite_size,
                 self.sprite_size,
             )
+            pm = self._current_pixmap()
             painter.drawPixmap(target, pm, QRectF(pm.rect()))
         else:
-            # Pivot at feet so breathing/hopping never sinks below taskbar!
             painter.translate(cx, foot_y + dy)
             painter.rotate(rot)
             painter.scale(sx, sy)
@@ -953,10 +1243,25 @@ class SabaDesktopPet(QWidget):
                 self.sprite_size,
                 self.sprite_size,
             )
-            painter.drawPixmap(target, pm, QRectF(pm.rect()))
+            # Use full Live2D layered rig in idle state!
+            if self.state == "idle" and self.rig.available and (self.eye_tracking or self.live_physics):
+                is_talk_closed = (
+                    bool(self.bubble_text)
+                    and self.bubble_timer > 0.35
+                    and (int(self.anim_time * 6.5) % 2 == 1)
+                )
+                self.rig.paint(
+                    painter=painter,
+                    target_rect=target,
+                    is_blinking=(self.blink_active_timer > 0),
+                    is_talking_closed=is_talk_closed,
+                )
+            else:
+                pm = self._current_pixmap()
+                painter.drawPixmap(target, pm, QRectF(pm.rect()))
         painter.restore()
 
-        # Draw floating particles
+        # Floating particles
         for p in self.particles:
             alpha = max(0.0, 1.0 - (p.life / p.max_life))
             col = QColor(p.color)
@@ -966,7 +1271,6 @@ class SabaDesktopPet(QWidget):
             painter.setPen(col)
             painter.drawText(QPointF(p.x, p.y), p.text)
 
-        # Draw crisp nautical speech bubble
         if self.bubble_text:
             self._draw_speech_bubble(painter, self.bubble_text)
 
@@ -992,17 +1296,14 @@ class SabaDesktopPet(QWidget):
         bx = (self.width() - bw) / 2.0
         by = max(4.0, self.top_pad - bh - 12.0)
 
-        # Fade out smoothly in the final 0.45s
         alpha_ratio = min(1.0, self.bubble_timer / 0.45) if self.bubble_timer < 0.45 else 1.0
         alpha = int(244 * alpha_ratio)
 
-        # Soft shadow
         shadow_rect = QRectF(bx + 2, by + 3, bw, bh)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(24, 44, 78, int(42 * alpha_ratio)))
         painter.drawRoundedRect(shadow_rect, 13, 13)
 
-        # Bubble body + tail
         path = QPainterPath()
         rect = QRectF(bx, by, bw, bh)
         path.addRoundedRect(rect, 13, 13)
@@ -1069,8 +1370,9 @@ class SabaDesktopPet(QWidget):
                 else:
                     self.pos_y = fy
                     self.state = "idle"
-                    self.state_timer = 2.0
+                    self.state_timer = 3.5
                     self.landing_bounce = 0.25
+                    self.rig.trigger_landing_impulse(self.vx * 0.2)
             else:
                 self.pat_head()
 
@@ -1088,7 +1390,7 @@ class SabaDesktopPet(QWidget):
         elif delta < 0:
             self.set_sprite_size(self.sprite_size - 12)
 
-    # --- Context Menu & System Tray ---
+    # --- Non-Blocking Context Menu & System Tray ---
 
     def _populate_menu(self, menu: QMenu) -> None:
         menu.clear()
@@ -1119,7 +1421,6 @@ class SabaDesktopPet(QWidget):
             """
         )
 
-        # Quick actions
         act_pat = QAction("💙 摸摸头 (yoho!)", menu)
         act_pat.triggered.connect(self.pat_head)
         menu.addAction(act_pat)
@@ -1136,15 +1437,30 @@ class SabaDesktopPet(QWidget):
 
         menu.addSeparator()
 
+        # Live2D interactive toggles
+        act_eye = QAction("👀 眼神实时追着鼠标看", menu)
+        act_eye.setCheckable(True)
+        act_eye.setChecked(self.eye_tracking)
+        act_eye.toggled.connect(self._toggle_eye_tracking)
+        menu.addAction(act_eye)
+
+        act_phys = QAction("✨ 双马尾/鱼尾/耳朵实时物理", menu)
+        act_phys.setCheckable(True)
+        act_phys.setChecked(self.live_physics)
+        act_phys.toggled.connect(self._toggle_live_physics)
+        menu.addAction(act_phys)
+
+        menu.addSeparator()
+
         # Behavior mode submenu
         mode_menu = menu.addMenu("🐟 行动模式")
         mode_group = QActionGroup(mode_menu)
         modes = [
             ("auto", "自由散步 & 玩耍 (默认)"),
+            ("stay", "乖乖站立看鼠标 (Live2D 最佳)"),
             ("follow", "追着鼠标跑 🖱️"),
             ("sit", "任务栏得意坐姿 :3"),
             ("sleep", "打瞌睡 Zzz"),
-            ("stay", "乖乖站立发呆"),
         ]
         for key, label in modes:
             act = QAction(label, mode_menu)
@@ -1154,7 +1470,6 @@ class SabaDesktopPet(QWidget):
             mode_group.addAction(act)
             mode_menu.addAction(act)
 
-        # Size submenu
         size_menu = menu.addMenu("📏 桌宠大小 (滚轮可微调)")
         size_group = QActionGroup(size_menu)
         for key, label in [
@@ -1170,7 +1485,6 @@ class SabaDesktopPet(QWidget):
             size_group.addAction(act)
             size_menu.addAction(act)
 
-        # Quote language submenu
         quote_menu = menu.addMenu("💬 气泡台词")
         quote_group = QActionGroup(quote_menu)
         for key, label in [
@@ -1185,7 +1499,6 @@ class SabaDesktopPet(QWidget):
             quote_group.addAction(act)
             quote_menu.addAction(act)
 
-        # Lighthouse reminder submenu
         timer_menu = menu.addMenu("⏰ 灯塔番茄钟 / 喝水提醒")
         if self.reminder_end_ts:
             rem_min = max(1, int(math.ceil((self.reminder_end_ts - time.time()) / 60.0)))
@@ -1207,7 +1520,6 @@ class SabaDesktopPet(QWidget):
 
         menu.addSeparator()
 
-        # Window options
         act_top = QAction("📌 始终置顶", menu)
         act_top.setCheckable(True)
         act_top.setChecked(bool(self.cfg.get("always_on_top", True)))
@@ -1228,19 +1540,14 @@ class SabaDesktopPet(QWidget):
         act_quit.triggered.connect(self._quit_app)
         menu.addAction(act_quit)
 
-    def _build_menu(self) -> QMenu:
-        menu = QMenu(self)
-        self._populate_menu(menu)
-        return menu
-
     def show_context_menu(self, global_pos: QPoint) -> None:
-        menu = self._build_menu()
-        menu.exec(global_pos)
-        menu.deleteLater()
+        # Use non-blocking popup() instead of modal exec() so 60FPS Live2D loop never pauses!
+        self._populate_menu(self._context_menu)
+        self._context_menu.popup(global_pos)
 
     def _setup_tray(self) -> None:
         self.tray = QSystemTrayIcon(self.app_icon, self)
-        self.tray.setToolTip("Sameko Saba 桌宠 (yoho! 🐟)")
+        self.tray.setToolTip("Sameko Saba Live2D 桌宠 v2.0 (yoho! 🐟)")
         self.tray.activated.connect(self._on_tray_activated)
         self._tray_menu = QMenu(self)
         self._tray_menu.aboutToShow.connect(lambda: self._populate_menu(self._tray_menu))
@@ -1257,6 +1564,20 @@ class SabaDesktopPet(QWidget):
             self.raise_()
             self.pat_head()
 
+    def _toggle_eye_tracking(self, checked: bool) -> None:
+        self.eye_tracking = checked
+        self.cfg["eye_tracking"] = checked
+        save_config(self.cfg)
+        if checked:
+            self.say("👀 眼神追踪已开启！🐟" if self.quote_mode != "en" else "👀 Eye tracking ON! 🐟", 2.6)
+
+    def _toggle_live_physics(self, checked: bool) -> None:
+        self.live_physics = checked
+        self.cfg["live_physics"] = checked
+        save_config(self.cfg)
+        if checked:
+            self.rig.trigger_excited(1.8)
+
     def _set_behavior_mode(self, mode: str) -> None:
         self.behavior_mode = mode
         self.cfg["behavior_mode"] = mode
@@ -1269,12 +1590,13 @@ class SabaDesktopPet(QWidget):
             self.say_category("sleep", 3.5)
         elif mode == "stay":
             self.state = "idle"
+            self.say("👀 乖乖站好盯着你啦~ 🐟" if self.quote_mode != "en" else "👀 Watching your mouse! 🐟", 2.8)
         elif mode == "follow":
             self.state = "idle"
             self.say("🖱️ 鱼鱼锁定你的鼠标啦！🐟" if self.quote_mode != "en" else "🖱️ Following your cursor! 🐟", 3.0)
         else:
             self.state = "idle"
-            self.state_timer = 1.5
+            self.state_timer = 2.0
 
     def _set_quote_mode(self, mode: str) -> None:
         self.quote_mode = mode
@@ -1317,7 +1639,6 @@ class SabaDesktopPet(QWidget):
 
 
 def main() -> int:
-    # Enable crisp HiDPI scaling on Windows 10/11 (125%, 150%, 200%)
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )

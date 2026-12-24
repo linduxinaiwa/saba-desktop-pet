@@ -34,6 +34,7 @@ jobs:
           python -m py_compile saba_pet.py
           if (-not (Test-Path "assets\saba_icon.ico")) { throw "Missing icon" }
           if (-not (Test-Path "assets\sprites\idle.png")) { throw "Missing sprites" }
+          if (-not (Test-Path "assets\rig\rig_meta.json")) { throw "Missing Live2D rig" }
 
       - name: Build single-file SabaDesktopPet.exe
         shell: pwsh
@@ -63,18 +64,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.0.0" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.0.0" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠（经典水手服）🐟
+          ## Sameko Saba Q 版 Windows 桌宠 v2.0（类 Live2D 物理版）🐟
 
           直接下载下方的 **`SabaDesktopPet.exe`**，双击即可运行（免安装 Python 环境）！
 
-          ### 交互玩法
-          - **左键单击**：摸摸头开心欢呼 + 气泡台词 + 粒子特效
-          - **左键拖拽**：拎起水手领触发晃动物理，松手重力落回任务栏
-          - **左键双击**：召唤小红螃蟹 Kaniki 送贝壳 🦀🐚
-          - **鼠标滚轮**：无极缩放体型大小
-          - **右键菜单 / 系统托盘**：切换行动模式（自由/追鼠标/得意坐姿/打瞌睡）、常驻小螃蟹、语言切换、25/45/60 分钟灯塔番茄钟提醒
+          ### v2.0 全新升级
+          - 👀 **全局眼神实时追踪**：无论鼠标在桌面哪里，Saba 的青金色眼睛都会实时瞄着鼠标，搭配 2.5D 柔和歪头与耳朵视差
+          - 🐟 **弹簧阻尼实时物理**：左右奶油金双马尾、大号天蓝鱼尾、毛绒兽耳全部独立分层物理驱动（微风飘动、落地惯性弹跳、摸头兴奋狂摇尾巴）
+          - 💬 **说话口型同步 + 零卡顿异步菜单**：气泡说话时嘴型自动开合，右键菜单不阻塞 60FPS 动画循环
+          - 🦀 完整保留任务栏散步、拎起晃动抛落、得意坐姿 `:3`、打瞌睡 `Zzz`、小红螃蟹 Kaniki 陪伴与灯塔番茄钟
 
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -85,7 +85,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaDesktopPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (Windows EXE)" `
+              --title "Sameko Saba Q版桌宠 $tag (Live2D 物理版 Windows EXE)" `
               --notes $notes `
               --latest
           }
