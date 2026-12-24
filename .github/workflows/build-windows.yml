@@ -1,0 +1,91 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Verify syntax and assets
+        shell: pwsh
+        run: |
+          python -m py_compile saba_pet.py
+          if (-not (Test-Path "assets\saba_icon.ico")) { throw "Missing icon" }
+          if (-not (Test-Path "assets\sprites\idle.png")) { throw "Missing sprites" }
+
+      - name: Build single-file SabaDesktopPet.exe
+        shell: pwsh
+        run: |
+          pyinstaller `
+            --noconfirm `
+            --onefile `
+            --windowed `
+            --name "SabaDesktopPet" `
+            --icon "assets\saba_icon.ico" `
+            --add-data "assets;assets" `
+            saba_pet.py
+          if (-not (Test-Path "dist\SabaDesktopPet.exe")) {
+            throw "Build failed: dist\SabaDesktopPet.exe not found"
+          }
+          Get-Item "dist\SabaDesktopPet.exe" | Format-List Name, Length
+
+      - name: Upload EXE build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SabaDesktopPet-Windows-EXE
+          path: dist\SabaDesktopPet.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with SabaDesktopPet.exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.0.0" }
+          $notes = @"
+          ## Sameko Saba Q 版 Windows 桌宠（经典水手服）🐟
+
+          直接下载下方的 **`SabaDesktopPet.exe`**，双击即可运行（免安装 Python 环境）！
+
+          ### 交互玩法
+          - **左键单击**：摸摸头开心欢呼 + 气泡台词 + 粒子特效
+          - **左键拖拽**：拎起水手领触发晃动物理，松手重力落回任务栏
+          - **左键双击**：召唤小红螃蟹 Kaniki 送贝壳 🦀🐚
+          - **鼠标滚轮**：无极缩放体型大小
+          - **右键菜单 / 系统托盘**：切换行动模式（自由/追鼠标/得意坐姿/打瞌睡）、常驻小螃蟹、语言切换、25/45/60 分钟灯塔番茄钟提醒
+
+          > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
+          "@
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "dist\SabaDesktopPet.exe" --clobber
+            gh release edit $tag --notes $notes --latest
+          } else {
+            gh release create $tag "dist\SabaDesktopPet.exe" `
+              --title "Sameko Saba Q版桌宠 $tag (Windows EXE)" `
+              --notes $notes `
+              --latest
+          }
