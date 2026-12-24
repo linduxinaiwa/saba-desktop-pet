@@ -64,17 +64,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.1.0" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.2.0" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.1（全身骨骼自然行走 + 平滑口型）🐟
+          ## Sameko Saba Q 版 Windows 桌宠 v2.2（转身 3/4 侧身漫步版）🐟
 
           直接下载下方的 **`SabaDesktopPet.exe`**，双击即可运行（免安装 Python 环境）！
 
-          ### v2.1 优化内容
-          - 👄 **自然平滑张合口型**：去掉生硬贴片，改用原画嘴型围绕上唇做 60FPS 连续开合插值，说话更自然柔和
-          - 🚶‍♀️ **全身骨骼动态漫步**：左右手臂、双腿独立绑骨，走路时自然交替迈步抬脚、反向温和摆臂、身体微倾，不再生硬切帧
-          - 🌊 **移动物理联动**：双马尾与大蓝鱼尾随移动速度自然拖尾轻摆，停下时无缝缓冲回待机
-          - 👀 保留全局鼠标眼神追踪、2.5D 歪头视差、小红螃蟹 Kaniki 陪伴与灯塔番茄钟
+          ### v2.2 全新升级
+          - 🔄 **平滑转身侧走**：往左或往右走时自动平滑转身切换至 **3/4 侧身骨骼行走**，双腿真正前后交替迈步、双手自然前后摆臂、大蓝鱼尾和双马尾在身后轻快拖尾起伏
+          - 👀 **停步自动回身看你**：走到位置后顺滑转身面向正面，无缝接回全局鼠标眼神追踪与 2.5D 歪头
+          - 👄 完整保留平滑张合原画口型、双马尾/鱼尾/耳朵弹簧物理、小红螃蟹 Kaniki 与灯塔番茄钟
 
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -85,7 +84,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaDesktopPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (全身骨骼自然移动版 EXE)" `
+              --title "Sameko Saba Q版桌宠 $tag (转身侧身自然漫步版 EXE)" `
               --notes $notes `
               --latest
           }

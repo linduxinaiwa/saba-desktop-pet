@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Desktop Pet"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -266,7 +266,7 @@ def save_config(cfg: dict) -> None:
 
 
 class Live2DRig:
-    """Pre-cached full-body skeletal 2.5D rig with natural walk, smooth mouth & spring physics."""
+    """Pre-cached Dual-Rig Live2D system: Front eye-tracking rig + 3/4 Turn-Around skeletal walk rig."""
 
     LAYER_NAMES = [
         "tail",
@@ -289,8 +289,24 @@ class Live2DRig:
         "eye_mask",
     ]
 
+    WALK_LAYER_NAMES = [
+        "w_tail",
+        "w_twintail_l",
+        "w_twintail_r",
+        "w_leg_back",
+        "w_leg_front",
+        "w_arm_back",
+        "w_arm_front",
+        "w_torso",
+        "w_head",
+        "w_blink",
+        "w_mouth_open",
+        "w_mouth_closed",
+    ]
+
     def __init__(self) -> None:
         self.available = False
+        self.walk_rig_available = False
         self.layers: Dict[str, QPixmap] = {}
         self.meta: dict = {}
         self.canvas_size = 384
@@ -313,6 +329,12 @@ class Live2DRig:
         self.leg_l = SpringJoint(stiffness=130.0, damping=13.5, clamp=18.0)
         self.leg_r = SpringJoint(stiffness=130.0, damping=13.5, clamp=18.0)
         self.body_lean = SpringJoint(stiffness=85.0, damping=12.0, clamp=5.0)
+
+        # Smooth 2.5D turn-around transition ("front" | "walk_right" | "walk_left")
+        self.display_pose = "front"
+        self.target_pose = "front"
+        self.turn_progress = 1.0  # 0..1 during turn transition
+        self.turn_swapped = True
 
         # Smooth walking stride & mouth envelope state
         self.walk_blend = 0.0
@@ -347,6 +369,18 @@ class Live2DRig:
                 self.canvas_size, self.canvas_size, QImage.Format.Format_ARGB32_Premultiplied
             )
             self.available = True
+
+            # Load 3/4 side-profile walking rig layers if present
+            if "walk_pivots" in self.meta:
+                walk_ok = True
+                for name in self.WALK_LAYER_NAMES:
+                    p = resource_path(f"assets/rig/{name}.png")
+                    pm = QPixmap(str(p))
+                    if pm.isNull():
+                        walk_ok = False
+                        break
+                    self.layers[name] = pm
+                self.walk_rig_available = walk_ok
         except Exception:
             self.available = False
 
@@ -375,6 +409,7 @@ class Live2DRig:
         look_y: float,
         move_vx: float,
         is_walking: bool,
+        facing_right: bool,
         is_talking: bool,
         enable_eye_tracking: bool,
         enable_physics: bool,
@@ -385,9 +420,32 @@ class Live2DRig:
         if self.excited_timer > 0:
             self.excited_timer = max(0.0, self.excited_timer - dt)
 
-        # Smooth natural open/close mouth envelope (zero jarring snap!)
+        # Manage smooth 2.5D turn-around transition between front idle & 3/4 side walking!
+        desired_pose = (
+            ("walk_right" if facing_right else "walk_left")
+            if (is_walking and self.walk_rig_available)
+            else "front"
+        )
+        if desired_pose != self.target_pose:
+            self.target_pose = desired_pose
+            self.turn_progress = 0.0
+            self.turn_swapped = False
+            # Add natural rotational hair & tail swoosh impulse during turn!
+            swoosh = 115.0 if desired_pose == "walk_right" else -115.0
+            self.tw_l.impulse(swoosh)
+            self.tw_r.impulse(swoosh * 0.9)
+            self.tail.impulse(-swoosh * 0.8)
+
+        if self.turn_progress < 1.0:
+            self.turn_progress = min(1.0, self.turn_progress + dt / 0.16)
+            if not self.turn_swapped and self.turn_progress >= 0.5:
+                self.display_pose = self.target_pose
+                self.turn_swapped = True
+        else:
+            self.display_pose = self.target_pose
+
+        # Smooth natural open/close mouth envelope
         if is_talking:
-            # Multi-harmonic smooth talking cadence
             syllable = abs(math.sin(anim_time * 9.5)) * (0.62 + 0.38 * math.sin(anim_time * 4.1))
             target_mouth = 0.14 + 0.86 * max(0.0, min(1.0, syllable))
         elif self.excited_timer > 0.2:
@@ -396,40 +454,32 @@ class Live2DRig:
             target_mouth = 0.0
         self.mouth_open_amt += (target_mouth - self.mouth_open_amt) * min(1.0, dt * 18.0)
 
-        # Smooth walk blend & distance-coupled stride phase so feet never slide
+        # Distance-coupled stride phase so feet match floor speed cleanly
         target_blend = 1.0 if is_walking else 0.0
-        self.walk_blend += (target_blend - self.walk_blend) * min(1.0, dt * 7.0)
+        self.walk_blend += (target_blend - self.walk_blend) * min(1.0, dt * 8.0)
         if self.walk_blend > 0.02:
-            speed_mag = max(45.0, abs(move_vx))
-            self.stride_phase += speed_mag * dt * 0.088
+            speed_mag = max(48.0, abs(move_vx))
+            self.stride_phase += speed_mag * dt * 0.084
 
         s = math.sin(self.stride_phase)
         c = math.cos(self.stride_phase)
         wb = self.walk_blend
 
-        # Natural gentle leg stride & alternating foot lift
-        target_leg_l = wb * (s * 11.5)
-        target_leg_r = wb * (-s * 11.5)
-        self.leg_l.step(target_leg_l, dt)
-        self.leg_r.step(target_leg_r, dt)
-        self.leg_l_lift = wb * max(0.0, c) * 4.2
-        self.leg_r_lift = wb * max(0.0, -c) * 4.2
-        self.walk_bob = wb * abs(s) * 3.8
+        # Front idle limb micro-motion
+        self.leg_l.step(0.0, dt)
+        self.leg_r.step(0.0, dt)
+        self.leg_l_lift = 0.0
+        self.leg_r_lift = 0.0
+        self.walk_bob = wb * abs(s) * 4.0
 
-        # Natural gentle opposite-phase arm swing (biased outward so arms never clip into skirt!)
         breath_arm = math.sin(anim_time * 2.2) * 1.8
         excite_arm = 11.0 if self.excited_timer > 0.3 else 0.0
-        target_arm_l = wb * (3.5 + s * 10.5) + breath_arm + excite_arm
-        target_arm_r = wb * (-3.5 + s * 10.5) - breath_arm - excite_arm
-        self.arm_l.step(target_arm_l, dt)
-        self.arm_r.step(target_arm_r, dt)
+        self.arm_l.step(breath_arm + excite_arm, dt)
+        self.arm_r.step(-breath_arm - excite_arm, dt)
+        self.body_lean.step(wb * max(-2.2, min(2.2, move_vx * 0.024)), dt)
 
-        # Subtle forward walking lean
-        lean_target = wb * max(-2.6, min(2.6, move_vx * 0.028))
-        self.body_lean.step(lean_target, dt)
-
-        # Eyes track mouse cursor (and glance naturally ahead while walking)
-        tx = look_x if enable_eye_tracking else (max(-0.5, min(0.5, move_vx * 0.008)) if is_walking else 0.0)
+        # Eyes track global mouse cursor
+        tx = look_x if enable_eye_tracking else 0.0
         ty = look_y if enable_eye_tracking else 0.0
         self.eye_x.step(tx, dt)
         self.eye_y.step(ty, dt)
@@ -443,14 +493,13 @@ class Live2DRig:
             self.tail.step(0.0, dt)
             return
 
-        # Natural subtle head tilt following cursor + gentle walking cadence
-        idle_head = math.sin(anim_time * 1.4) * 1.3 + wb * (s * 2.0)
-        target_head = idle_head + (tx * 5.8 + ty * 1.1 if enable_eye_tracking else 0.0)
+        # Natural subtle head tilt following cursor + gentle walking nod
+        idle_head = math.sin(anim_time * 1.4) * 1.3 + wb * (s * 2.2)
+        target_head = idle_head + (tx * 5.8 + ty * 1.1 if (enable_eye_tracking and not is_walking) else 0.0)
         prev_head = self.head_rot.value
         cur_head = self.head_rot.step(target_head, dt)
         head_vel = (cur_head - prev_head) / max(0.001, dt)
 
-        # Spontaneous adorable ear twitches
         self.ear_twitch_timer -= dt
         if self.ear_twitch_timer <= 0:
             self.ear_twitch_timer = random.uniform(2.6, 6.0)
@@ -460,23 +509,158 @@ class Live2DRig:
                 self.ear_r.impulse(random.choice([-90.0, 105.0]))
 
         ear_bias = -ty * 3.2 if enable_eye_tracking else 0.0
-        self.ear_l.step(math.sin(anim_time * 2.1) * 1.6 - ear_bias - cur_head * 0.25 + wb * (s * 2.2), dt)
-        self.ear_r.step(math.sin(anim_time * 2.3 + 0.7) * 1.6 + ear_bias - cur_head * 0.25 - wb * (s * 2.2), dt)
+        self.ear_l.step(math.sin(anim_time * 2.1) * 1.6 - ear_bias - cur_head * 0.25, dt)
+        self.ear_r.step(math.sin(anim_time * 2.3 + 0.7) * 1.6 + ear_bias - cur_head * 0.25, dt)
 
-        # Twintails trail smoothly behind horizontal walking velocity + gentle stride bounce + breeze!
-        breeze = math.sin(anim_time * 1.9) * 3.2 + wb * (c * 3.4)
+        breeze = math.sin(anim_time * 1.9) * 3.2 + wb * (c * 3.6)
         move_drag = max(-13.0, min(13.0, -move_vx * 0.095 - head_vel * 0.12))
         self.tw_l.step(breeze + move_drag, dt)
         self.tw_r.step(math.sin(anim_time * 1.9 - 0.55) * 3.4 + wb * (-c * 3.2) + move_drag * 1.05, dt)
 
-        # Big sky-blue fish tail wags rhythmically while strolling & excitedly when patted!
         if self.excited_timer > 0:
             tail_target = math.sin(anim_time * 13.5) * 18.0
         elif wb > 0.15:
-            tail_target = s * 11.0 + move_drag * 0.45
+            tail_target = s * 11.0
         else:
             tail_target = math.sin(anim_time * 2.7) * 8.0 + math.sin(anim_time * 5.4) * 2.0
         self.tail.step(tail_target, dt)
+
+    def _turn_scale_x(self) -> float:
+        """Smooth horizontal 2.5D turn dip (1.0 -> 0.78 -> 1.0) during turn-around."""
+        if self.turn_progress >= 1.0:
+            return 1.0
+        return 1.0 - 0.22 * math.sin(self.turn_progress * math.pi)
+
+    def _paint_walk_rig(self, painter: QPainter, target_rect: QRectF, is_blinking: bool, flip_left: bool) -> None:
+        S = float(self.canvas_size)
+        P = self.meta["walk_pivots"]
+        nx, ny = P["neck"][0] * S, P["neck"][1] * S
+
+        s = math.sin(self.stride_phase)
+        c = math.cos(self.stride_phase)
+        wb = max(0.35, self.walk_blend)
+
+        # True 3/4 side-profile forward/back stride!
+        leg_f_rot = 12.0 - 14.0 * s * wb
+        leg_b_rot = -14.0 + 15.0 * s * wb
+        leg_f_lift = max(0.0, -c) * 4.8 * wb
+        leg_b_lift = max(0.0, c) * 4.8 * wb
+
+        # Natural opposite-phase 3/4 arm swing (front arm swings back when front leg steps forward!)
+        arm_f_rot = 2.0 + 12.0 * s * wb
+        arm_b_rot = -2.0 - 12.0 * s * wb
+        head_deg = s * 2.6 * wb
+        tail_deg = -4.0 + self.tail.value * 0.9
+        # Hair streams gently back behind movement direction!
+        tw_l_deg = 7.5 + c * 4.2 + self.tw_l.value * 0.22
+        tw_r_deg = 6.0 - c * 3.6 + self.tw_r.value * 0.22
+        bob = self.walk_bob
+
+        # Compose 3/4 head with smooth open/close mouth + blink
+        self._head_buf.fill(Qt.GlobalColor.transparent)
+        hp = QPainter(self._head_buf)
+        hp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        hp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        hp.drawPixmap(0, 0, self.layers["w_head"])
+        if is_blinking:
+            hp.drawPixmap(0, 0, self.layers["w_blink"])
+        if self.mouth_open_amt < 0.20:
+            hp.drawPixmap(0, 0, self.layers["w_mouth_closed"])
+        else:
+            mx, my = P["mouth"][0] * S, P["mouth"][1] * S
+            hp.save()
+            hp.translate(mx, my)
+            hp.scale(1.0, self.mouth_open_amt)
+            hp.translate(-mx, -my)
+            hp.drawPixmap(0, 0, self.layers["w_mouth_open"])
+            hp.restore()
+        hp.end()
+
+        painter.save()
+        # Apply horizontal mirror around center if walking LEFT + smooth 2.5D turn scaleX!
+        cx = target_rect.center().x()
+        by = target_rect.bottom()
+        turn_sx = self._turn_scale_x() * (-1.0 if flip_left else 1.0)
+        painter.translate(cx, by)
+        painter.scale(turn_sx, 1.0)
+        painter.translate(-target_rect.width() / 2.0, -target_rect.height())
+        painter.scale(target_rect.width() / S, target_rect.height() / S)
+
+        # Gentle forward stroll lean
+        painter.translate(S * 0.5, S - 14.0 - bob)
+        painter.rotate(2.2 * wb)
+        painter.translate(-S * 0.5, -(S - 14.0))
+
+        # 1. Trailing sky-blue fish tail
+        tx, ty = P["tail"][0] * S, P["tail"][1] * S
+        painter.save()
+        painter.translate(tx, ty)
+        painter.rotate(tail_deg)
+        painter.translate(-tx, -ty)
+        painter.drawPixmap(0, 0, self.layers["w_tail"])
+        painter.restore()
+
+        # 2. Flowing twintails anchored to head ties
+        rad = math.radians(head_deg)
+        ch, sh = math.cos(rad), math.sin(rad)
+        for pkey, lkey, deg in (("twintail_l", "w_twintail_l", tw_l_deg), ("twintail_r", "w_twintail_r", tw_r_deg)):
+            px, py = P[pkey][0] * S, P[pkey][1] * S
+            rx = nx + (px - nx) * ch - (py - ny) * sh
+            ry = ny + (px - nx) * sh + (py - ny) * ch
+            painter.save()
+            painter.translate(rx, ry)
+            painter.rotate(deg + head_deg * 0.4)
+            painter.translate(-px, -py)
+            painter.drawPixmap(0, 0, self.layers[lkey])
+            painter.restore()
+
+        # 3. Back arm & back leg
+        ax, ay = P["arm_back"][0] * S, P["arm_back"][1] * S
+        painter.save()
+        painter.translate(ax, ay)
+        painter.rotate(arm_b_rot)
+        painter.translate(-ax, -ay)
+        painter.drawPixmap(0, 0, self.layers["w_arm_back"])
+        painter.restore()
+
+        lbx, lby = P["leg_back"][0] * S, P["leg_back"][1] * S
+        painter.save()
+        painter.translate(lbx, lby - leg_b_lift)
+        painter.rotate(leg_b_rot)
+        painter.translate(-lbx, -lby)
+        painter.drawPixmap(0, 0, self.layers["w_leg_back"])
+        painter.restore()
+
+        # 4. Front leg
+        lfx, lfy = P["leg_front"][0] * S, P["leg_front"][1] * S
+        painter.save()
+        painter.translate(lfx, lfy - leg_f_lift)
+        painter.rotate(leg_f_rot)
+        painter.translate(-lfx, -lfy)
+        painter.drawPixmap(0, 0, self.layers["w_leg_front"])
+        painter.restore()
+
+        # 5. Sailor dress torso
+        painter.drawPixmap(0, 0, self.layers["w_torso"])
+
+        # 6. Front arm (in front of dress!)
+        afx, afy = P["arm_front"][0] * S, P["arm_front"][1] * S
+        painter.save()
+        painter.translate(afx, afy)
+        painter.rotate(arm_f_rot)
+        painter.translate(-afx, -afy)
+        painter.drawPixmap(0, 0, self.layers["w_arm_front"])
+        painter.restore()
+
+        # 7. Head pivoting at neck
+        painter.save()
+        painter.translate(nx, ny)
+        painter.rotate(head_deg)
+        painter.translate(-nx, -ny)
+        painter.drawImage(0, 0, self._head_buf)
+        painter.restore()
+
+        painter.restore()
 
     def paint(
         self,
@@ -484,8 +668,17 @@ class Live2DRig:
         target_rect: QRectF,
         is_blinking: bool,
     ) -> None:
-        """Render full-body Live2D layered skeletal rig inside target_rect."""
+        """Render either 3/4 side-profile walking rig or Front Live2D rig with smooth turn-around."""
         if not self.available:
+            return
+
+        if self.walk_rig_available and self.display_pose in ("walk_right", "walk_left"):
+            self._paint_walk_rig(
+                painter=painter,
+                target_rect=target_rect,
+                is_blinking=is_blinking,
+                flip_left=(self.display_pose == "walk_left"),
+            )
             return
 
         S = float(self.canvas_size)
@@ -509,7 +702,7 @@ class Live2DRig:
             ep.drawPixmap(0, 0, self.layers["eye_mask"])
             ep.end()
 
-        # 2. Compose head group into reusable _head_buf (ears + eyes + face + smooth open/close mouth!)
+        # 2. Compose head group into reusable _head_buf
         self._head_buf.fill(Qt.GlobalColor.transparent)
         hp = QPainter(self._head_buf)
         hp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -532,7 +725,6 @@ class Live2DRig:
             hp.drawImage(0, 0, self._eye_buf)
             hp.drawPixmap(0, 0, self.layers["head_overlay"])
 
-        # Natural continuous open/close mouth anchored cleanly at upper lip!
         if self.mouth_open_amt < 0.20:
             hp.drawPixmap(0, 0, self.layers["mouth_closed"])
         else:
@@ -545,15 +737,14 @@ class Live2DRig:
             hp.restore()
         hp.end()
 
-        # 3. Paint full articulated rig scaled cleanly into target_rect
+        # 3. Paint Front Live2D rig with smooth 2.5D turn scaleX
         painter.save()
-        painter.translate(target_rect.topLeft())
+        cx = target_rect.center().x()
+        by = target_rect.bottom()
+        painter.translate(cx, by)
+        painter.scale(self._turn_scale_x(), 1.0)
+        painter.translate(-target_rect.width() / 2.0, -target_rect.height())
         painter.scale(target_rect.width() / S, target_rect.height() / S)
-
-        # Gentle walking body bob & subtle forward lean around hips/feet
-        painter.translate(S * 0.5, S - 14.0 - self.walk_bob)
-        painter.rotate(self.body_lean.value)
-        painter.translate(-S * 0.5, -(S - 14.0))
 
         # Back layer 1: Big blue fish tail
         tx, ty = P["tail"][0] * S, P["tail"][1] * S
@@ -580,20 +771,16 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Limb layer 1: Articulated left & right legs (behind dress ruffle hem!)
-        for key, deg, lift in (
-            ("leg_left", self.leg_l.value, self.leg_l_lift),
-            ("leg_right", self.leg_r.value, self.leg_r_lift),
-        ):
+        # Legs & arms
+        for key, deg in (("leg_left", self.leg_l.value), ("leg_right", self.leg_r.value)):
             px, py = P[key][0] * S, P[key][1] * S
             painter.save()
-            painter.translate(px, py - lift)
+            painter.translate(px, py)
             painter.rotate(deg)
             painter.translate(-px, -py)
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Limb layer 2: Articulated left & right arms (behind sailor collar shoulder caps!)
         for key, deg in (("arm_left", self.arm_l.value), ("arm_right", self.arm_r.value)):
             px, py = P[key][0] * S, P[key][1] * S
             painter.save()
@@ -603,10 +790,8 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Torso & sailor sundress layer
         painter.drawPixmap(0, 0, self.layers["torso"])
 
-        # Top layer: Head group pivoting smoothly around neck
         painter.save()
         painter.translate(nx, ny)
         painter.rotate(head_deg)
@@ -1251,6 +1436,7 @@ class SabaDesktopPet(QWidget):
             look_y=ly,
             move_vx=move_vx,
             is_walking=(self.state == "walk"),
+            facing_right=self.facing_right,
             is_talking=(bool(self.bubble_text) and self.bubble_timer > 0.25),
             enable_eye_tracking=self.eye_tracking,
             enable_physics=self.live_physics,
