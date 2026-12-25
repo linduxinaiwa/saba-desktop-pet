@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -836,14 +836,15 @@ class Live2DRig:
             hp.drawImage(0, 0, self._eye_buf)
             hp.drawPixmap(0, 0, self.layers["d_head_overlay"])
 
-        if self.mouth_open_amt < 0.20:
+        if self.mouth_open_amt < 0.25:
             hp.drawPixmap(0, 0, self.layers["d_mouth_closed"])
         else:
             mx, my = DP["mouth"][0] * S, DP["mouth"][1] * S
+            m_sy = max(0.35, self.mouth_open_amt)
             hp.save()
             hp.translate(mx, my)
             hp.rotate(21.0)
-            hp.scale(1.0, self.mouth_open_amt)
+            hp.scale(1.0, m_sy)
             hp.rotate(-21.0)
             hp.translate(-mx, -my)
             hp.drawPixmap(0, 0, self.layers["d_mouth_open"])
@@ -973,13 +974,14 @@ class Live2DRig:
             hp.drawImage(0, 0, self._eye_buf)
             hp.drawPixmap(0, 0, self.layers["head_overlay"])
 
-        if self.mouth_open_amt < 0.20:
+        if self.mouth_open_amt < 0.25:
             hp.drawPixmap(0, 0, self.layers["mouth_closed"])
         else:
             mx, my = P["mouth"][0] * S, P["mouth"][1] * S
+            m_sy = max(0.35, self.mouth_open_amt)
             hp.save()
             hp.translate(mx, my)
-            hp.scale(1.0, self.mouth_open_amt)
+            hp.scale(1.0, m_sy)
             hp.translate(-mx, -my)
             hp.drawPixmap(0, 0, self.layers["mouth_open"])
             hp.restore()
