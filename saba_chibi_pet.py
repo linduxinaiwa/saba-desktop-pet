@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, Q
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.3.6"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -409,6 +409,15 @@ class Live2DRig:
             self._head_buf = QImage(
                 self.canvas_size, self.canvas_size, QImage.Format.Format_ARGB32_Premultiplied
             )
+            # Pre-cache subtly depth-shaded far leg for crisp 3/4 crossing occlusion (zero per-frame alloc)
+            leg_img = self.layers["leg_left"].toImage().convertToFormat(
+                QImage.Format.Format_ARGB32_Premultiplied
+            )
+            sp = QPainter(leg_img)
+            sp.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+            sp.fillRect(leg_img.rect(), QColor(36, 48, 86, 42))
+            sp.end()
+            self.layers["leg_left_shaded"] = QPixmap.fromImage(leg_img)
             self.available = True
 
             # Load 3/4 side-profile walking rig layers if present
@@ -565,27 +574,24 @@ class Live2DRig:
 
         s = math.sin(self.stride_phase)
         c = math.cos(self.stride_phase)
-        l_step = (s * s) if s > 0.0 else 0.0
-        r_step = (s * s) if s < 0.0 else 0.0
         wb = self.walk_blend
         idle_w = max(0.0, 1.0 - db - fb)
         flip_sign = -1.0 if self.display_pose == "front_right" else 1.0
 
-        # C1-smooth non-crossing small-step chibi toddle: each foot ONLY lifts & tilts gently outward
-        # (+7.5 deg for leg_left, -7.5 deg for leg_right), NEVER swinging inward into the other sandal!
+        # True 3/4 crossing walk (matches Ref 1-4):
+        # s = +1 -> open stride (Ref 4: L fwd, R back); s = -1 -> full cross (Ref 2: R fwd in front, L back behind)
+        # c > 0 -> L swinging forward (lifted); c < 0 -> R swinging forward (lifted, Ref 3)
         kick = math.sin(self.drag_kick_phase) * 2.2 * db
-        walk_leg_l = (+7.5 * l_step) * wb
-        walk_leg_r = (-7.5 * r_step) * wb
-        leg_l_t = walk_leg_l + (-1.5 * db + sway * 1.1 * db + kick) + (+4.0 * fb + sway * 0.5 * fb)
-        leg_r_t = walk_leg_r + (+6.0 * db + sway * 1.0 * db - kick * 0.85) + (-4.0 * fb + sway * 0.5 * fb)
-        self.leg_l.step(leg_l_t if enable_physics else walk_leg_l - 1.5 * db, dt)
-        self.leg_r.step(leg_r_t if enable_physics else walk_leg_r + 6.0 * db, dt)
-        self.leg_l_lift = (6.2 * l_step) * wb
-        self.leg_r_lift = (6.2 * r_step) * wb
-        self.walk_bob = wb * (l_step + r_step) * 4.6
+        leg_l_t = (-1.5 * db + sway * 1.1 * db + kick) + (+4.0 * fb + sway * 0.5 * fb)
+        leg_r_t = (+6.0 * db + sway * 1.0 * db - kick * 0.85) + (-4.0 * fb + sway * 0.5 * fb)
+        self.leg_l.step(leg_l_t if enable_physics else -1.5 * db, dt)
+        self.leg_r.step(leg_r_t if enable_physics else +6.0 * db, dt)
+        self.leg_l_lift = max(0.0, c) * 6.5 * wb
+        self.leg_r_lift = max(0.0, -c) * 6.5 * wb
+        self.walk_bob = wb * abs(c) * 4.5
 
-        # Cute chest-tucked fists bounce gently in rhythm with steps
-        breath_arm = (math.sin(anim_time * 2.2) * 1.8 * (1.0 - wb) + (-4.5 * s) * wb) * idle_w
+        # Cute chest-tucked fists bounce gently in rhythm with crossing steps
+        breath_arm = (math.sin(anim_time * 2.2) * 1.8 * (1.0 - wb) + (-5.0 * s) * wb) * idle_w
         excite_arm = (11.0 if self.excited_timer > 0.3 else 0.0) * idle_w
         drag_arm_l = (-12.5 + sway * 1.05 + math.sin(anim_time * 2.4) * 1.6) * db
         drag_arm_r = (+11.5 + sway * 1.05 - math.sin(anim_time * 2.4 + 0.6) * 1.6) * db
@@ -593,7 +599,7 @@ class Live2DRig:
         fall_arm_r = (-15.0 + sway * 0.6) * fb
         self.arm_l.step((breath_arm + excite_arm + drag_arm_l + fall_arm_l) if enable_physics else -12.5 * db, dt)
         self.arm_r.step((-breath_arm - excite_arm + drag_arm_r + fall_arm_r) if enable_physics else +11.5 * db, dt)
-        self.body_lean.step(wb * (2.2 * s + max(-1.5, min(1.5, move_vx * flip_sign * 0.015))), dt)
+        self.body_lean.step(wb * (1.8 * s + max(-1.4, min(1.4, move_vx * flip_sign * 0.014))), dt)
 
         # Eyes track cursor EVEN WHILE WALKING!
         tx = look_x if enable_eye_tracking else 0.0
@@ -1004,11 +1010,10 @@ class Live2DRig:
         vyp = self.drag_vy_pull.value
         scruff_x, scruff_y = self.SCRUFF_X * S, self.SCRUFF_Y * S
         s_ph = math.sin(self.stride_phase)
-        l_step = (s_ph * s_ph) if s_ph > 0.0 else 0.0
-        r_step = (s_ph * s_ph) if s_ph < 0.0 else 0.0
+        c_ph = math.cos(self.stride_phase)
         bob = -self.walk_bob * (1.0 - db)
 
-        # Pendulum swing when lifted, or gentle cute toddle sway while walking
+        # Pendulum swing when lifted, or gentle cute sway while walking
         body_rot = self.drag_swing.value + self.body_lean.value * (1.0 - db)
         if abs(body_rot) > 0.02:
             painter.translate(scruff_x, scruff_y)
@@ -1050,28 +1055,48 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Legs: fixed 3/4 depth order (far leg_left behind near leg_right) + non-crossing outward-lift steps!
-        # Neither sandal ever moves inward past its neutral rest pose, guaranteeing 0% shoe clipping/popping.
-        upright = (db < 0.05 and fb < 0.05)
-        leg_l_deg = max(0.0, self.leg_l.value) if upright else self.leg_l.value
-        leg_r_deg = min(0.0, self.leg_r.value) if upright else self.leg_r.value
-        leg_l_dx = (-2.2 * l_step) * wb * (1.0 - db)
-        leg_r_dx = (+2.2 * r_step) * wb * (1.0 - db)
+        # Legs: TRUE 3/4 crossing walk (matches Ref 1-4) with ZERO clipping / Z-popping!
+        # Fixed 3/4 depth order: far leg_left ALWAYS behind near leg_right.
+        # Phase-locked rotation + asymmetric stride shift + ground-plane perspective + subtle back-leg shading!
+        u_walk = wb * (1.0 - db) * (1.0 - fb)
+        behind_amt = max(0.0, -s_ph) * u_walk
+        leg_l_deg = (+14.0 * s_ph) * u_walk + self.leg_l.value
+        leg_r_deg = (-14.0 * s_ph) * u_walk + self.leg_r.value
+        leg_l_dx = (6.0 - 10.0 * s_ph) * u_walk
+        leg_r_dx = (-6.0 + 10.0 * s_ph) * u_walk
         leg_l_lift = self.leg_l_lift * (1.0 - db)
         leg_r_lift = self.leg_r_lift * (1.0 - db)
-        for key, deg, ldx, llift in (
-            ("leg_left", leg_l_deg, leg_l_dx, leg_l_lift),
-            ("leg_right", leg_r_deg, leg_r_dx, leg_r_lift),
-        ):
-            px, py = P[key][0] * S, P[key][1] * S
-            painter.save()
-            painter.translate(px + ldx, py + leg_dy - llift)
-            painter.rotate(deg)
-            if db > 0.005:
-                painter.scale(1.0, limb_sy)
-            painter.translate(-px, -py)
-            painter.drawPixmap(0, 0, self.layers[key])
-            painter.restore()
+        ll_persp_y = (1.5 * u_walk + 5.0 * behind_amt)
+        lr_persp_y = -1.5 * behind_amt
+        ll_scale = 1.0 - 0.045 * behind_amt
+
+        # 1) Far leg (leg_left with lifebuoy) — ALWAYS drawn behind near leg_right
+        plx, ply = P["leg_left"][0] * S, P["leg_left"][1] * S
+        painter.save()
+        painter.translate(plx + leg_l_dx, ply + leg_dy - leg_l_lift - ll_persp_y)
+        painter.rotate(leg_l_deg)
+        if db > 0.005:
+            painter.scale(1.0, limb_sy)
+        elif ll_scale < 0.999:
+            painter.scale(ll_scale, ll_scale)
+        painter.translate(-plx, -ply)
+        painter.drawPixmap(0, 0, self.layers["leg_left"])
+        if behind_amt > 0.02 and "leg_left_shaded" in self.layers:
+            painter.setOpacity(behind_amt)
+            painter.drawPixmap(0, 0, self.layers["leg_left_shaded"])
+            painter.setOpacity(1.0)
+        painter.restore()
+
+        # 2) Near leg (leg_right with navy bow) — ALWAYS drawn cleanly in foreground
+        prx, pry = P["leg_right"][0] * S, P["leg_right"][1] * S
+        painter.save()
+        painter.translate(prx + leg_r_dx, pry + leg_dy - leg_r_lift - lr_persp_y)
+        painter.rotate(leg_r_deg)
+        if db > 0.005:
+            painter.scale(1.0, limb_sy)
+        painter.translate(-prx, -pry)
+        painter.drawPixmap(0, 0, self.layers["leg_right"])
+        painter.restore()
 
         # Torso with gentle walk bounce (or taut pinch when lifted)
         if db > 0.005:
@@ -1087,10 +1112,10 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers["torso"])
             painter.restore()
 
-        # Cute stubby flat-SD fists tucked at chest, bouncing softly with each tiny step!
+        # Cute stubby flat-SD fists tucked at chest, bouncing softly with each crossing step!
         for key, deg, ady in (
-            ("arm_left", self.arm_l.value, arm_dy + (l_step - r_step) * 1.4 * wb),
-            ("arm_right", self.arm_r.value, arm_dy - (l_step - r_step) * 1.4 * wb),
+            ("arm_left", self.arm_l.value, arm_dy + c_ph * 1.4 * wb),
+            ("arm_right", self.arm_r.value, arm_dy - c_ph * 1.4 * wb),
         ):
             px, py = P[key][0] * S, P[key][1] * S
             painter.save()

@@ -75,23 +75,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.10" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.11" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.8.10（紧急修复双击闪退 + Windows 真机冒烟验证版）🐟✨
+          ## Sameko Saba Q 版 Windows 桌宠 v2.8.11（自然 3/4 交叉步态 + 零穿模景深遮挡版）🐟✨
 
-          ### 本次 v2.8.10 紧急修复
-          - 🐛 **修复 `v2.8.5`–`v2.8.9` 双击打不开（首帧闪退）问题**：恢复了 `Live2DRig.update()` 中遗漏的 `c = math.cos(self.stride_phase)`（原导致启动首帧触发 `NameError` 在无黑框模式下静默退出），并对全文件完成作用域未定义变量零遗漏审计。
-          - 🧪 **新增 Windows 实机 EXE 冒烟测试**：每次自动打包生成 `SabaChibiPet.exe` 后，都会在 Windows 构建机上实际运行完整状态渲染测试（站立/行走/悬垂/下落/坐姿/打瞌睡/开心/眨眼/说话/蟹哥），全部通过才发布。
-          - 🛡️ **新增异常弹窗与崩溃日志**：若未来发生任何意外错误，会弹窗提示并写入 `%APPDATA%\SabaChibiPet\crash.log`，不再无声退出。
+          ### 本次 v2.8.11 步态重做（严格对照四帧走路参考）
+          - 🐾 **真实 3/4 交叉走路，彻底告别穿模**：
+            - **完整四相交叉步态**：开步前后迈开（`±14°`）→ 近侧右腿（蝴蝶结）自然抬脚向前跨过 → 交错时右腿稳稳迈在前方正中、远侧左腿（救生圈）在后侧向右舒展错开 → 左腿抬脚向前回收，走姿自然灵动、不再原地颠脚。
+            - **固定 3/4 前后层次 + 景深分层**：远侧左腿始终位于近侧右腿后方，绝不中途互换遮挡；后腿交错时自动应用地面透视微抬（`-5px`）、微缩（`0.955×`）与预缓存轻微冷色景深阴影，立体前后关系清晰、完全零穿模。
+            - **严格相位锁定 & 零太空步**：摆动角、横向步幅、仅摆动脚离地抬脚与身体弹跳完全同相，左右转向自动匹配迈步方向。
+          - 🧪 已通过 Windows 真机打包后全状态冒烟测试（`SabaChibiPet.exe --smoke-test`），确保双击即开不闪退。
+          - 💙 完整保留深海蓝→天青蓝双眸、闭嘴自然微笑 + 张嘴娇小双虎牙、零缺口眨眼悬垂物理与竖条黑眼蟹哥 Kaniki (`| |`)。
 
-          ### 完整特性一览（`SabaChibiPet.exe` v1.3.5）
-          - 💙 **Sameko Saba 深海蓝→天青蓝双眸** + 全局鼠标实时追视（走路、悬垂也实时追视）。
-          - 🦷 **自然闭口微笑 + 张嘴娇小双虎牙**（闭嘴不露牙，说话/开心张嘴露两颗小虎牙）。
-          - 🐾 **零穿模 C¹ 非交叉小碎步** + 实心红白救生圈脚环。
-          - 🎒 **横拎背朝上悬垂骨骼物理** + 零缺口无黑影眨眼图层。
-          - 🦀 **竖条黑眼蟹哥 Kaniki (`| |`)**。
-
-          ### 下载说明
+          ### 下载说明（`SabaChibiPet.exe` v1.3.6）
           直接下载下方 **`SabaChibiPet.exe`** 双击即可运行。
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -102,7 +98,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaChibiPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (修复双击闪退 · 实机验证版)" `
+              --title "Sameko Saba Q版桌宠 $tag (自然3/4交叉步态·零穿模实机验证版)" `
               --notes $notes `
               --latest
           }
