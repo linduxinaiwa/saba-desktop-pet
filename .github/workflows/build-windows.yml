@@ -28,13 +28,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Verify syntax and assets for SabaChibiPet
+      - name: Verify syntax, assets, and run offscreen smoke test (source)
         shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           python -m py_compile saba_chibi_pet.py
           if (-not (Test-Path "assets_chibi\saba_chibi_icon.ico")) { throw "Missing icon" }
           if (-not (Test-Path "assets_chibi\sprites\idle.png")) { throw "Missing sprites" }
           if (-not (Test-Path "assets_chibi\rig\rig_meta.json")) { throw "Missing rig" }
+          python saba_chibi_pet.py --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Source smoke test failed with exit code $LASTEXITCODE" }
 
       - name: Build single-file SabaChibiPet.exe
         shell: pwsh
@@ -50,6 +54,15 @@ jobs:
           if (-not (Test-Path "dist\SabaChibiPet.exe")) { throw "Build failed: dist\SabaChibiPet.exe" }
           Get-Item "dist\SabaChibiPet.exe" | Format-List Name, Length
 
+      - name: Smoke-test packaged SabaChibiPet.exe on Windows
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $p = Start-Process -FilePath ".\dist\SabaChibiPet.exe" -ArgumentList "--smoke-test" -NoNewWindow -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Packaged EXE smoke test failed with exit code $($p.ExitCode)" }
+          Write-Host "Packaged SabaChibiPet.exe passed full-state smoke test (exit code 0)!"
+
       - name: Upload EXE build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -62,18 +75,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.9" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.10" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.8.9（`SabaChibiPet.exe` 精简独立版）🐟✨
+          ## Sameko Saba Q 版 Windows 桌宠 v2.8.10（紧急修复双击闪退 + Windows 真机冒烟验证版）🐟✨
 
-          已移除旧版第一套桌宠，仓库与自动打包现在仅保留最新精修的**粗线肉墩扁平 Q 版桌宠 (`SabaChibiPet.exe` v1.3.4)**，免安装 Python，下载双击即可运行！
+          ### 本次 v2.8.10 紧急修复
+          - 🐛 **修复 `v2.8.5`–`v2.8.9` 双击打不开（首帧闪退）问题**：恢复了 `Live2DRig.update()` 中遗漏的 `c = math.cos(self.stride_phase)`（原导致启动首帧触发 `NameError` 在无黑框模式下静默退出），并对全文件完成作用域未定义变量零遗漏审计。
+          - 🧪 **新增 Windows 实机 EXE 冒烟测试**：每次自动打包生成 `SabaChibiPet.exe` 后，都会在 Windows 构建机上实际运行完整状态渲染测试（站立/行走/悬垂/下落/坐姿/打瞌睡/开心/眨眼/说话/蟹哥），全部通过才发布。
+          - 🛡️ **新增异常弹窗与崩溃日志**：若未来发生任何意外错误，会弹窗提示并写入 `%APPDATA%\SabaChibiPet\crash.log`，不再无声退出。
 
-          ### 完整特性一览
-          - 💙 **Sameko Saba 深海蓝→天青蓝双眸**：全姿态统一蓝瞳 + 全局鼠标实时追视（走路、悬垂也实时追视）。
-          - 🦷 **自然闭口微笑 + 张嘴娇小双虎牙**：闭嘴时清爽无虎牙，说话/开心张嘴时露出两颗娇小白色小虎牙。
-          - 🐾 **零穿模 C¹ 非交叉小碎步**：固定 3/4 前后层级、只向外抬脚不碰撞，实心红白救生圈脚环。
-          - 🎒 **横拎背朝上悬垂骨骼物理**：揪起衣服后背悬垂晃动、双马尾与四肢弹簧下垂、零缺口眨眼无黑影。
-          - 🦀 **竖条黑眼蟹哥 Kaniki (`| |`)**：双击或右键随时召唤陪伴。
+          ### 完整特性一览（`SabaChibiPet.exe` v1.3.5）
+          - 💙 **Sameko Saba 深海蓝→天青蓝双眸** + 全局鼠标实时追视（走路、悬垂也实时追视）。
+          - 🦷 **自然闭口微笑 + 张嘴娇小双虎牙**（闭嘴不露牙，说话/开心张嘴露两颗小虎牙）。
+          - 🐾 **零穿模 C¹ 非交叉小碎步** + 实心红白救生圈脚环。
+          - 🎒 **横拎背朝上悬垂骨骼物理** + 零缺口无黑影眨眼图层。
+          - 🦀 **竖条黑眼蟹哥 Kaniki (`| |`)**。
 
           ### 下载说明
           直接下载下方 **`SabaChibiPet.exe`** 双击即可运行。
@@ -86,7 +102,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaChibiPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (SabaChibiPet.exe)" `
+              --title "Sameko Saba Q版桌宠 $tag (修复双击闪退 · 实机验证版)" `
               --notes $notes `
               --latest
           }

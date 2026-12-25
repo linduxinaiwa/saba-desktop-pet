@@ -25,6 +25,7 @@ import os
 import random
 import sys
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -46,11 +47,11 @@ from PyQt6.QtGui import (
     QPixmap,
     QTransform,
 )
-from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -563,6 +564,7 @@ class Live2DRig:
             self.stride_phase += speed_mag * dt * 0.095
 
         s = math.sin(self.stride_phase)
+        c = math.cos(self.stride_phase)
         l_step = (s * s) if s > 0.0 else 0.0
         r_step = (s * s) if s < 0.0 else 0.0
         wb = self.walk_blend
@@ -2273,7 +2275,50 @@ class SabaDesktopPet(QWidget):
         QApplication.quit()
 
 
+def _write_crash_log(text: str) -> Path:
+    log_file = config_path().parent / "crash.log"
+    try:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        with log_file.open("a", encoding="utf-8") as f:
+            f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} ({APP_NAME} v{APP_VERSION}) ===\n")
+            f.write(text)
+    except Exception:
+        pass
+    return log_file
+
+
+def _run_smoke_test(pet: SabaDesktopPet) -> int:
+    """Headless full-state render/physics self-test used by CI before releasing EXE."""
+    pet.loop_timer.stop()
+    assert pet.rig.available, "Front Live2D rig failed to load!"
+    assert pet.rig.drag_rig_available, "Drag Live2D rig failed to load!"
+    assert not pet.crab.crab_pixmap.isNull(), "Kaniki crab sprite failed to load!"
+
+    buf = QImage(pet.width(), pet.height(), QImage.Format.Format_ARGB32_Premultiplied)
+    for st in ("idle", "walk", "drag", "fall", "sit", "sleep", "happy"):
+        pet.state = st
+        pet.facing_right = (st != "walk")
+        for blink_t in (0.0, 0.1):
+            pet.blink_active_timer = blink_t
+            pet.bubble_text = "yoho! 🦈" if blink_t > 0 else ""
+            pet.bubble_timer = 2.0 if blink_t > 0 else 0.0
+            for _ in range(4):
+                pet._tick()
+                buf.fill(Qt.GlobalColor.transparent)
+                pet.render(buf)
+    pet.crab.summon(persistent=False)
+    pet.crab.tick(0.016)
+    cbuf = QImage(pet.crab.width(), pet.crab.height(), QImage.Format.Format_ARGB32_Premultiplied)
+    cbuf.fill(Qt.GlobalColor.transparent)
+    pet.crab.render(cbuf)
+    pet.crab.close()
+    pet.tray.hide()
+    pet.close()
+    return 0
+
+
 def main() -> int:
+    smoke_mode = "--smoke-test" in sys.argv
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
@@ -2281,7 +2326,27 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(APP_NAME)
 
+    def _excepthook(exc_type, exc_value, exc_tb) -> None:
+        tb_str = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        log_file = _write_crash_log(tb_str)
+        if smoke_mode:
+            sys.stderr.write(tb_str)
+            sys.exit(1)
+        try:
+            QMessageBox.critical(
+                None,
+                f"{APP_NAME} 启动异常",
+                f"程序遇到异常，日志已保存到:\n{log_file}\n\n{exc_type.__name__}: {exc_value}",
+            )
+        except Exception:
+            pass
+        sys.exit(1)
+
+    sys.excepthook = _excepthook
+
     pet = SabaDesktopPet()
+    if smoke_mode:
+        return _run_smoke_test(pet)
     pet.show()
     return app.exec()
 
