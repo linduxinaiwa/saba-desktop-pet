@@ -64,17 +64,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.6.0" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.7.0" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.6（真实屈膝漫步 + 无缝双马尾精修版）🐟
+          ## Sameko Saba Q 版 Windows 桌宠 v2.7（自然人字屈膝步态 + 无痕关节精修版）🐟
 
           直接下载下方的 **`SabaDesktopPet.exe`**，双击即可运行（免安装 Python 环境）！
 
-          ### v2.6 精修升级
-          - 🦵 **真实两段式屈膝迈步骨骼**：侧走双腿拆分为独立大腿 + 膝盖 + 小腿，迈步支撑时自然蹬直、摆腿离地时柔和屈膝、落地重心贴合任务栏，彻底告别僵硬直棍腿
-          - ✨ **无缝修补侧走双马尾 & 水手服裙摆**：沿发丝方向无缝补全侧走右双马尾缺失区域，并修补水手服左下裙摆缺口，走路任何角度都完整顺滑
-          - 🖐️ **彻底清理正面站立手部粘发**：重新精细拆离正面左右手臂、水手服与双马尾，站立待机呼吸或挥手时手部干净不粘带任何头发
-          - 🐱 完整保留 v2.4 手绘横拎背朝上悬垂骨骼、小红螃蟹 Kaniki 与灯塔番茄钟
+          ### v2.7 精修升级
+          - 🦵 **修正 3/4 侧身骨盆双胯位置**：重新按真实人体 3/4 透视校准前后胯骨枢轴，左右两脚交替迈步始终自然张开呈「人字步（Λ）」，彻底消除迈步时的 X 字交叉
+          - ✨ **无痕屈膝关节**：优化大腿与小腿衔接处的肤色过渡与透明边缘填充，膝盖弯曲时不再出现浅灰接缝线
+          - 💇 **完整保留 v2.6 无缝双马尾、干净正面站立手部与 v2.4 手绘横拎背朝上悬垂骨骼**，附带小红螃蟹 Kaniki 与灯塔番茄钟
 
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -85,7 +84,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaDesktopPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (真实屈膝漫步+无缝双马尾精修版 EXE)" `
+              --title "Sameko Saba Q版桌宠 $tag (自然人字屈膝步态+无痕关节精修版 EXE)" `
               --notes $notes `
               --latest
           }

@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Desktop Pet"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -63,7 +63,7 @@ QUOTES = {
         "greet": [
             "yoho! 🐟 我是 Saba！",
             "yoho!! 移动鼠标看看，鱼鱼会盯着你哦~ 👀🐟",
-            "灯塔守望员 v2.6 报到！带真实屈膝步态和顺滑双马尾来陪你啦~ 🐟",
+            "灯塔守望员 v2.7 报到！自然人字屈膝漫步 + 无缝双马尾 + 横拎悬垂全搞定啦~ 🐟",
         ],
         "idle": [
             "yoho! 🐟",
