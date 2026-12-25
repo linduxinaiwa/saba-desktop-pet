@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Desktop Pet"
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -63,7 +63,7 @@ QUOTES = {
         "greet": [
             "yoho! 🐟 我是 Saba！",
             "yoho!! 移动鼠标看看，鱼鱼会盯着你哦~ 👀🐟",
-            "灯塔守望员 v2.5 报到！全新自然侧身漫步 + 拎后背悬垂晃动已上线~ 🐟",
+            "灯塔守望员 v2.6 报到！带真实屈膝步态和顺滑双马尾来陪你啦~ 🐟",
         ],
         "idle": [
             "yoho! 🐟",
@@ -293,6 +293,10 @@ class Live2DRig:
         "w_tail",
         "w_twintail_l",
         "w_twintail_r",
+        "w_thigh_b",
+        "w_shin_b",
+        "w_thigh_f",
+        "w_shin_f",
         "w_leg_back",
         "w_leg_front",
         "w_arm_back",
@@ -574,7 +578,7 @@ class Live2DRig:
         self.leg_r.step(leg_r_t if enable_physics else +6.0 * db, dt)
         self.leg_l_lift = 0.0
         self.leg_r_lift = 0.0
-        self.walk_bob = wb * abs(s) * 4.0
+        self.walk_bob = wb * abs(c) * 3.5
 
         breath_arm = math.sin(anim_time * 2.2) * 1.8 * idle_w
         excite_arm = (11.0 if self.excited_timer > 0.3 else 0.0) * idle_w
@@ -669,16 +673,19 @@ class Live2DRig:
         c = math.cos(self.stride_phase)
         wb = max(0.35, self.walk_blend)
 
-        # Rebuilt v2.5 symmetric 3/4 side-profile forward/back stride!
-        leg_f_rot = (19.0 - 19.0 * s) * wb
-        leg_b_rot = (-21.0 + 21.0 * s) * wb
-        leg_f_lift = max(0.0, -c) * 4.4 * wb
-        leg_b_lift = max(0.0, c) * 4.4 * wb
+        # Rebuilt v2.6 2-segment articulated hip + knee natural gait!
+        hip_f = (17.0 - 17.0 * s) * wb
+        knee_f = (max(0.0, -s) * 14.0 + max(0.0, -c) * 20.0) * wb
+        leg_f_lift = max(0.0, -c) * 4.5 * wb
+
+        hip_b = (-18.0 + 18.0 * s) * wb
+        knee_b = (-14.0 * max(0.0, -s) - 12.0 * max(0.0, -c) + 8.0 * max(0.0, c)) * wb
+        leg_b_lift = max(0.0, c) * 4.5 * wb
 
         # Graceful opposite-phase 3/4 arm swing (front arm swings back when front leg steps forward!)
         arm_f_rot = (-15.0 + 15.0 * s) * wb
         arm_b_rot = (18.0 - 18.0 * s) * wb
-        head_deg = s * 2.4 * wb
+        head_deg = s * 2.2 * wb
         tail_deg = -3.0 + self.tail.value * 0.9
         # Hair streams gently back behind movement direction!
         tw_l_deg = 6.5 + c * 4.2 + self.tw_l.value * 0.22
@@ -704,6 +711,29 @@ class Live2DRig:
             hp.drawPixmap(0, 0, self.layers["w_mouth_open"])
             hp.restore()
         hp.end()
+
+        def draw_articulated_leg(
+            thigh_key: str,
+            shin_key: str,
+            hip_key: str,
+            knee_key: str,
+            hip_deg: float,
+            knee_deg: float,
+            lift: float,
+        ) -> None:
+            hx, hy = P[hip_key][0] * S, P[hip_key][1] * S
+            kx, ky = P[knee_key][0] * S, P[knee_key][1] * S
+            painter.save()
+            painter.translate(hx, hy - lift)
+            painter.rotate(hip_deg)
+            painter.translate(-hx, -hy)
+            painter.drawPixmap(0, 0, self.layers[thigh_key])
+            # Hierarchical knee joint transform directly in thigh space!
+            painter.translate(kx, ky)
+            painter.rotate(knee_deg)
+            painter.translate(-kx, -ky)
+            painter.drawPixmap(0, 0, self.layers[shin_key])
+            painter.restore()
 
         painter.save()
         # Apply horizontal mirror around center if walking LEFT + smooth 2.5D turn scaleX!
@@ -743,7 +773,7 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[lkey])
             painter.restore()
 
-        # 3. Back arm & back leg
+        # 3. Back arm & articulated back leg (hip + knee!)
         ax, ay = P["arm_back"][0] * S, P["arm_back"][1] * S
         painter.save()
         painter.translate(ax, ay)
@@ -752,22 +782,10 @@ class Live2DRig:
         painter.drawPixmap(0, 0, self.layers["w_arm_back"])
         painter.restore()
 
-        lbx, lby = P["leg_back"][0] * S, P["leg_back"][1] * S
-        painter.save()
-        painter.translate(lbx, lby - leg_b_lift)
-        painter.rotate(leg_b_rot)
-        painter.translate(-lbx, -lby)
-        painter.drawPixmap(0, 0, self.layers["w_leg_back"])
-        painter.restore()
+        draw_articulated_leg("w_thigh_b", "w_shin_b", "leg_back", "knee_back", hip_b, knee_b, leg_b_lift)
 
-        # 4. Front leg
-        lfx, lfy = P["leg_front"][0] * S, P["leg_front"][1] * S
-        painter.save()
-        painter.translate(lfx, lfy - leg_f_lift)
-        painter.rotate(leg_f_rot)
-        painter.translate(-lfx, -lfy)
-        painter.drawPixmap(0, 0, self.layers["w_leg_front"])
-        painter.restore()
+        # 4. Articulated front leg (hip + knee!)
+        draw_articulated_leg("w_thigh_f", "w_shin_f", "leg_front", "knee_front", hip_f, knee_f, leg_f_lift)
 
         # 5. Sailor dress torso
         painter.drawPixmap(0, 0, self.layers["w_torso"])

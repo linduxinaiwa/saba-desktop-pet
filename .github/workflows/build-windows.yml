@@ -64,17 +64,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.5.0" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.6.0" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.5（全新自然侧身漫步 + 横拎骨骼版）🐟
+          ## Sameko Saba Q 版 Windows 桌宠 v2.6（真实屈膝漫步 + 无缝双马尾精修版）🐟
 
           直接下载下方的 **`SabaDesktopPet.exe`**，双击即可运行（免安装 Python 环境）！
 
-          ### v2.5 全新升级
-          - 🚶 **彻底重绘 3/4 侧身自然漫步模型**：重画并精细拆分 12 层侧身行走骨骼，彻底消除旧版衣服残留手臂、裙摆毛刺与生硬剪刀腿
-          - 🦵 **左右对称步态 + 反向自然摆臂**：双腿以垂直交错点对称前后迈步并带自然抬脚落步，双臂随步伐反向柔和摆动，双马尾与大蓝鱼尾自然向后轻飘，配笑眼眨眼与自然张合口型
-          - 🐱 **完整保留 v2.4 手绘横拎小猫悬垂骨骼**：拎起后背正中时背朝上、四肢与头发柔和下垂晃动，抬头实时眼神追踪看你
-          - 🦀 完整保留小红螃蟹 Kaniki 陪伴、灯塔番茄钟与永不卡死非阻塞菜单
+          ### v2.6 精修升级
+          - 🦵 **真实两段式屈膝迈步骨骼**：侧走双腿拆分为独立大腿 + 膝盖 + 小腿，迈步支撑时自然蹬直、摆腿离地时柔和屈膝、落地重心贴合任务栏，彻底告别僵硬直棍腿
+          - ✨ **无缝修补侧走双马尾 & 水手服裙摆**：沿发丝方向无缝补全侧走右双马尾缺失区域，并修补水手服左下裙摆缺口，走路任何角度都完整顺滑
+          - 🖐️ **彻底清理正面站立手部粘发**：重新精细拆离正面左右手臂、水手服与双马尾，站立待机呼吸或挥手时手部干净不粘带任何头发
+          - 🐱 完整保留 v2.4 手绘横拎背朝上悬垂骨骼、小红螃蟹 Kaniki 与灯塔番茄钟
 
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -85,7 +85,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaDesktopPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (全新侧身自然漫步+横拎骨骼版 EXE)" `
+              --title "Sameko Saba Q版桌宠 $tag (真实屈膝漫步+无缝双马尾精修版 EXE)" `
               --notes $notes `
               --latest
           }
