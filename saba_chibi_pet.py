@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -842,7 +842,9 @@ class Live2DRig:
             mx, my = DP["mouth"][0] * S, DP["mouth"][1] * S
             hp.save()
             hp.translate(mx, my)
+            hp.rotate(21.0)
             hp.scale(1.0, self.mouth_open_amt)
+            hp.rotate(-21.0)
             hp.translate(-mx, -my)
             hp.drawPixmap(0, 0, self.layers["d_mouth_open"])
             hp.restore()
