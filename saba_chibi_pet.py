@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -563,22 +563,24 @@ class Live2DRig:
             self.stride_phase += speed_mag * dt * 0.095
 
         s = math.sin(self.stride_phase)
-        c = math.cos(self.stride_phase)
+        l_step = (s * s) if s > 0.0 else 0.0
+        r_step = (s * s) if s < 0.0 else 0.0
         wb = self.walk_blend
         idle_w = max(0.0, 1.0 - db - fb)
         flip_sign = -1.0 if self.display_pose == "front_right" else 1.0
 
-        # Small-amplitude (+/-7.5 deg) overlapping chibi steps: thigh tops stay cleanly tucked under skirt!
+        # C1-smooth non-crossing small-step chibi toddle: each foot ONLY lifts & tilts gently outward
+        # (+7.5 deg for leg_left, -7.5 deg for leg_right), NEVER swinging inward into the other sandal!
         kick = math.sin(self.drag_kick_phase) * 2.2 * db
-        walk_leg_l = (+7.5 * s) * wb
-        walk_leg_r = (-7.5 * s) * wb
-        leg_l_t = walk_leg_l + (-1.5 * db + sway * 1.1 * db + kick) + (-4.0 * fb + sway * 0.5 * fb)
-        leg_r_t = walk_leg_r + (+6.0 * db + sway * 1.0 * db - kick * 0.85) + (+4.0 * fb + sway * 0.5 * fb)
+        walk_leg_l = (+7.5 * l_step) * wb
+        walk_leg_r = (-7.5 * r_step) * wb
+        leg_l_t = walk_leg_l + (-1.5 * db + sway * 1.1 * db + kick) + (+4.0 * fb + sway * 0.5 * fb)
+        leg_r_t = walk_leg_r + (+6.0 * db + sway * 1.0 * db - kick * 0.85) + (-4.0 * fb + sway * 0.5 * fb)
         self.leg_l.step(leg_l_t if enable_physics else walk_leg_l - 1.5 * db, dt)
         self.leg_r.step(leg_r_t if enable_physics else walk_leg_r + 6.0 * db, dt)
-        self.leg_l_lift = max(0.0, c) * 4.5 * wb
-        self.leg_r_lift = max(0.0, -c) * 4.5 * wb
-        self.walk_bob = wb * abs(c) * 4.5
+        self.leg_l_lift = (6.2 * l_step) * wb
+        self.leg_r_lift = (6.2 * r_step) * wb
+        self.walk_bob = wb * (l_step + r_step) * 4.6
 
         # Cute chest-tucked fists bounce gently in rhythm with steps
         breath_arm = (math.sin(anim_time * 2.2) * 1.8 * (1.0 - wb) + (-4.5 * s) * wb) * idle_w
@@ -589,7 +591,7 @@ class Live2DRig:
         fall_arm_r = (-15.0 + sway * 0.6) * fb
         self.arm_l.step((breath_arm + excite_arm + drag_arm_l + fall_arm_l) if enable_physics else -12.5 * db, dt)
         self.arm_r.step((-breath_arm - excite_arm + drag_arm_r + fall_arm_r) if enable_physics else +11.5 * db, dt)
-        self.body_lean.step(wb * max(-2.2, min(2.2, move_vx * 0.024)), dt)
+        self.body_lean.step(wb * (2.2 * s + max(-1.5, min(1.5, move_vx * flip_sign * 0.015))), dt)
 
         # Eyes track cursor EVEN WHILE WALKING!
         tx = look_x if enable_eye_tracking else 0.0
@@ -991,17 +993,20 @@ class Live2DRig:
         painter.scale(target_rect.width() / S, target_rect.height() / S)
 
         db = self.drag_blend
+        fb = self.fall_blend
         wb = self.walk_blend
         vyp = self.drag_vy_pull.value
         scruff_x, scruff_y = self.SCRUFF_X * S, self.SCRUFF_Y * S
         s_ph = math.sin(self.stride_phase)
-        c_ph = math.cos(self.stride_phase)
+        l_step = (s_ph * s_ph) if s_ph > 0.0 else 0.0
+        r_step = (s_ph * s_ph) if s_ph < 0.0 else 0.0
         bob = -self.walk_bob * (1.0 - db)
 
-        # Pendulum swing right around the back-center of her sailor dress!
-        if abs(self.drag_swing.value) > 0.02:
+        # Pendulum swing when lifted, or gentle cute toddle sway while walking
+        body_rot = self.drag_swing.value + self.body_lean.value * (1.0 - db)
+        if abs(body_rot) > 0.02:
             painter.translate(scruff_x, scruff_y)
-            painter.rotate(self.drag_swing.value)
+            painter.rotate(body_rot)
             painter.translate(-scruff_x, -scruff_y)
 
         head_drop_y = (6.0 + vyp * 2.0) * db + bob
@@ -1039,19 +1044,19 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Legs: small-amplitude overlapping pitter-patter steps (+/-7.5 deg + gentle slide & lift)!
-        # Dynamic Z-order matches reference frames so whichever foot lifts/passes draws cleanly in front.
-        leg_l_dx = (5.5 - 5.5 * s_ph) * wb * (1.0 - db)
-        leg_r_dx = (-5.5 + 5.5 * s_ph) * wb * (1.0 - db)
+        # Legs: fixed 3/4 depth order (far leg_left behind near leg_right) + non-crossing outward-lift steps!
+        # Neither sandal ever moves inward past its neutral rest pose, guaranteeing 0% shoe clipping/popping.
+        upright = (db < 0.05 and fb < 0.05)
+        leg_l_deg = max(0.0, self.leg_l.value) if upright else self.leg_l.value
+        leg_r_deg = min(0.0, self.leg_r.value) if upright else self.leg_r.value
+        leg_l_dx = (-2.2 * l_step) * wb * (1.0 - db)
+        leg_r_dx = (+2.2 * r_step) * wb * (1.0 - db)
         leg_l_lift = self.leg_l_lift * (1.0 - db)
         leg_r_lift = self.leg_r_lift * (1.0 - db)
-        leg_specs = (
-            ("leg_left", self.leg_l.value, leg_l_dx, leg_l_lift),
-            ("leg_right", self.leg_r.value, leg_r_dx, leg_r_lift),
-        )
-        if leg_l_lift > leg_r_lift:
-            leg_specs = (leg_specs[1], leg_specs[0])
-        for key, deg, ldx, llift in leg_specs:
+        for key, deg, ldx, llift in (
+            ("leg_left", leg_l_deg, leg_l_dx, leg_l_lift),
+            ("leg_right", leg_r_deg, leg_r_dx, leg_r_lift),
+        ):
             px, py = P[key][0] * S, P[key][1] * S
             painter.save()
             painter.translate(px + ldx, py + leg_dy - llift)
@@ -1078,8 +1083,8 @@ class Live2DRig:
 
         # Cute stubby flat-SD fists tucked at chest, bouncing softly with each tiny step!
         for key, deg, ady in (
-            ("arm_left", self.arm_l.value, arm_dy + c_ph * 1.2 * wb),
-            ("arm_right", self.arm_r.value, arm_dy - c_ph * 1.2 * wb),
+            ("arm_left", self.arm_l.value, arm_dy + (l_step - r_step) * 1.4 * wb),
+            ("arm_right", self.arm_r.value, arm_dy - (l_step - r_step) * 1.4 * wb),
         ):
             px, py = P[key][0] * S, P[key][1] * S
             painter.save()
