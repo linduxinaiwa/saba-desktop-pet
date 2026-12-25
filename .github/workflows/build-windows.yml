@@ -75,18 +75,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.15" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.16" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.8.15（无袖肉墩圆润垂手 · 手腿比例协调精修实机验证版）🐟🙌
+          ## Sameko Saba Q 版 Windows 桌宠 v2.8.16（行走手环始终戴右手 · 左右转身不互换实机验证版）🐟🙌
 
-          ### 本次 v2.8.15 手臂粗细与比例精修
-          - 💪 **全面加粗为肉墩 Q 版圆润手臂，手腿粗细比例更协调**：
-            - 对照经典胸前小拳版手臂与双腿粗细（约 32px 腿宽），将自然垂手 `arm_left_down.png` / `arm_right_down.png` 的臂宽精准调优至 ~25px（配软萌肉感圆润小手与加厚蓬松海军蓝发圈），与肉墩 Q 版身形浑然一体。
-            - 同步加宽右肩白色荷叶边遮罩 `torso_down_ruffle_r.png`，彻底消除右肩荷叶边内侧微小露肤缝隙，保持官方无袖背心水手服 + 垂至裙摆下沿的精准长度。
-            - 待机呼吸、3/4 交叉步反向摆臂、摸头 `> <` 开心欢呼举手全状态同步；右键桌宠或托盘菜单 → **「🙌 站姿与手势切换」** 可随时与 **「✊ 胸前小拳」** 自由切换。
-          - 🧪 已通过 Windows 真机打包后双站姿全状态冒烟测试（`SabaChibiPet.exe --smoke-test`），确保双击即开不闪退。
+          ### 本次 v2.8.16 细节修复
+          - 🎀 **彻底修复行走转身时手环在左右手之间互换的问题**：
+            - 为「自然垂手」与「胸前小拳」双站姿补充镜像专用手臂图层（`arm_left_down_bare.png` / `arm_right_down_scrunchie.png` 与 `arm_left_bare.png` / `arm_right_scrunchie.png`）。
+            - 向右转身行走时自动按真实解剖左右手切换手环图层，无论向左走、向右走还是待机/摸头，海军蓝发圈手环**始终稳定戴在 Saba 的右手**，不再随镜像翻转跑到左手！
+          - 🧪 已通过 Windows 真机打包后双站姿、左右行走全状态冒烟测试（`SabaChibiPet.exe --smoke-test`），确保双击即开不闪退。
 
-          ### 下载说明（`SabaChibiPet.exe` v1.3.10）
+          ### 下载说明（`SabaChibiPet.exe` v1.3.11）
           直接下载下方 **`SabaChibiPet.exe`** 双击即可运行。
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -97,7 +96,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaChibiPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (无袖肉墩圆润垂手·手腿比例精修 实机验证版)" `
+              --title "Sameko Saba Q版桌宠 $tag (行走手环始终戴右手·不互换实机验证版)" `
               --notes $notes `
               --latest
           }

@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, Q
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.10"
+APP_VERSION = "1.3.11"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -331,6 +331,13 @@ class Live2DRig:
         "torso_down_ruffle_r",
         "arm_left_down",
         "arm_right_down",
+        "arm_left_down_bare",
+        "arm_right_down_scrunchie",
+    ]
+
+    CHEST_MIRROR_LAYER_NAMES = [
+        "arm_left_bare",
+        "arm_right_scrunchie",
     ]
 
     # Fallback normalized center of back clothes when horizontal drag rig is absent
@@ -429,6 +436,14 @@ class Live2DRig:
             sp.end()
             self.layers["leg_left_shaded"] = QPixmap.fromImage(leg_img)
             self.available = True
+
+            # Load mirrored scrunchie-swapped chest-fists layers (keeps scrunchie on right hand when facing right!)
+            for name in self.CHEST_MIRROR_LAYER_NAMES:
+                p = resource_path(f"assets_chibi/rig/{name}.png")
+                if p.exists():
+                    pm = QPixmap(str(p))
+                    if not pm.isNull():
+                        self.layers[name] = pm
 
             # Load optional arms-down (splayed hanging chibi hands) pose layers
             pivs = self.meta.get("pivots", {})
@@ -1125,6 +1140,7 @@ class Live2DRig:
         painter.drawPixmap(0, 0, self.layers["leg_right"])
         painter.restore()
 
+        is_flipped = flip_x < 0.0
         use_arms_down = (arm_pose == "down") and self.arms_down_available
         if use_arms_down:
             idle_or_walk_w = max(0.0, 1.0 - db - fb)
@@ -1148,7 +1164,19 @@ class Live2DRig:
                     + self.arm_r.value * (db + fb)
                 )
 
-            # 1) Far hanging arm (with navy wrist scrunchie) drawn behind torso_down for zero walk clipping
+            # Swap scrunchie layer when mirrored (flip_x < 0) so scrunchie ALWAYS stays on Saba's right hand!
+            al_down_layer = (
+                "arm_left_down_bare"
+                if (is_flipped and "arm_left_down_bare" in self.layers)
+                else "arm_left_down"
+            )
+            ar_down_layer = (
+                "arm_right_down_scrunchie"
+                if (is_flipped and "arm_right_down_scrunchie" in self.layers)
+                else "arm_right_down"
+            )
+
+            # 1) Far hanging arm drawn behind torso_down for zero walk clipping
             alx, aly = P["arm_left_down"][0] * S, P["arm_left_down"][1] * S
             painter.save()
             painter.translate(alx, aly + arm_dy)
@@ -1156,7 +1184,7 @@ class Live2DRig:
             if db > 0.005:
                 painter.scale(1.0, limb_sy)
             painter.translate(-alx, -aly)
-            painter.drawPixmap(0, 0, self.layers["arm_left_down"])
+            painter.drawPixmap(0, 0, self.layers[al_down_layer])
             painter.restore()
 
             # 2) Clean arms-down sailor dress torso
@@ -1181,7 +1209,7 @@ class Live2DRig:
             if db > 0.005:
                 painter.scale(1.0, limb_sy)
             painter.translate(-arx, -ary)
-            painter.drawPixmap(0, 0, self.layers["arm_right_down"])
+            painter.drawPixmap(0, 0, self.layers[ar_down_layer])
             painter.restore()
 
             # 4) Right sleeveless shoulder ruffle cap over arm_right_down shoulder (zero seam!)
@@ -1213,19 +1241,29 @@ class Live2DRig:
                 painter.drawPixmap(0, 0, self.layers["torso"])
                 painter.restore()
 
-            # Cute stubby flat-SD fists tucked at chest, bouncing softly with each crossing step!
-            for key, deg, ady in (
-                ("arm_left", self.arm_l.value, arm_dy + c_ph * 1.4 * wb),
-                ("arm_right", self.arm_r.value, arm_dy - c_ph * 1.4 * wb),
+            # Cute stubby flat-SD fists tucked at chest (scrunchie stays on right hand even when mirrored!)
+            al_chest_layer = (
+                "arm_left_bare"
+                if (is_flipped and "arm_left_bare" in self.layers)
+                else "arm_left"
+            )
+            ar_chest_layer = (
+                "arm_right_scrunchie"
+                if (is_flipped and "arm_right_scrunchie" in self.layers)
+                else "arm_right"
+            )
+            for pkey, lkey, deg, ady in (
+                ("arm_left", al_chest_layer, self.arm_l.value, arm_dy + c_ph * 1.4 * wb),
+                ("arm_right", ar_chest_layer, self.arm_r.value, arm_dy - c_ph * 1.4 * wb),
             ):
-                px, py = P[key][0] * S, P[key][1] * S
+                px, py = P[pkey][0] * S, P[pkey][1] * S
                 painter.save()
                 painter.translate(px, py + ady)
                 painter.rotate(deg)
                 if db > 0.005:
                     painter.scale(1.0, limb_sy)
                 painter.translate(-px, -py)
-                painter.drawPixmap(0, 0, self.layers[key])
+                painter.drawPixmap(0, 0, self.layers[lkey])
                 painter.restore()
 
         # Head bounces gently with walk rhythm and tracks cursor live!
@@ -2464,7 +2502,17 @@ def _run_smoke_test(pet: SabaDesktopPet) -> int:
     assert pet.rig.available, "Front Live2D rig failed to load!"
     assert pet.rig.drag_rig_available, "Drag Live2D rig failed to load!"
     assert pet.rig.arms_down_available, "Arms-down Live2D pose layers failed to load!"
-    for req_layer in ("torso_down", "torso_down_ruffle_r", "arm_left_down", "arm_right_down", "head_happy"):
+    for req_layer in (
+        "torso_down",
+        "torso_down_ruffle_r",
+        "arm_left_down",
+        "arm_right_down",
+        "arm_left_down_bare",
+        "arm_right_down_scrunchie",
+        "arm_left_bare",
+        "arm_right_scrunchie",
+        "head_happy",
+    ):
         assert req_layer in pet.rig.layers, f"Missing rig layer: {req_layer}"
     assert not pet.crab.crab_pixmap.isNull(), "Kaniki crab sprite failed to load!"
 
