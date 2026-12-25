@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, Q
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.8"
+APP_VERSION = "1.3.9"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -328,6 +328,7 @@ class Live2DRig:
 
     ARMS_DOWN_LAYER_NAMES = [
         "torso_down",
+        "torso_down_ruffle_r",
         "arm_left_down",
         "arm_right_down",
     ]
@@ -1182,6 +1183,21 @@ class Live2DRig:
             painter.translate(-arx, -ary)
             painter.drawPixmap(0, 0, self.layers["arm_right_down"])
             painter.restore()
+
+            # 4) Right sleeveless shoulder ruffle cap over arm_right_down shoulder (zero seam!)
+            if "torso_down_ruffle_r" in self.layers:
+                if db > 0.005:
+                    painter.save()
+                    painter.translate(scruff_x, scruff_y - 1.5 * db)
+                    painter.scale(1.0 - 0.042 * db, 1.0 + 0.048 * db)
+                    painter.translate(-scruff_x, -scruff_y)
+                    painter.drawPixmap(0, 0, self.layers["torso_down_ruffle_r"])
+                    painter.restore()
+                else:
+                    painter.save()
+                    painter.translate(0.0, bob)
+                    painter.drawPixmap(0, 0, self.layers["torso_down_ruffle_r"])
+                    painter.restore()
         else:
             # Torso with gentle walk bounce (or taut pinch when lifted)
             if db > 0.005:
@@ -2448,7 +2464,7 @@ def _run_smoke_test(pet: SabaDesktopPet) -> int:
     assert pet.rig.available, "Front Live2D rig failed to load!"
     assert pet.rig.drag_rig_available, "Drag Live2D rig failed to load!"
     assert pet.rig.arms_down_available, "Arms-down Live2D pose layers failed to load!"
-    for req_layer in ("torso_down", "arm_left_down", "arm_right_down", "head_happy"):
+    for req_layer in ("torso_down", "torso_down_ruffle_r", "arm_left_down", "arm_right_down", "head_happy"):
         assert req_layer in pet.rig.layers, f"Missing rig layer: {req_layer}"
     assert not pet.crab.crab_pixmap.isNull(), "Kaniki crab sprite failed to load!"
 
