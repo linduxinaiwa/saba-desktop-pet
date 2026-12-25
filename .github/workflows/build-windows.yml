@@ -75,19 +75,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.14" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.15" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.8.14（无袖背心自然垂手 · 还原图三手臂比例实机验证版）🐟🙌
+          ## Sameko Saba Q 版 Windows 桌宠 v2.8.15（无袖肉墩圆润垂手 · 手腿比例协调精修实机验证版）🐟🙌
 
-          ### 本次 v2.8.14 服装与比例精修
-          - 👗 **还原 Saba 官方无袖背心水手服（移除多余短袖）**：
-            - 重绘无袖背心版水手服躯干 `torso_down.png` 与对称三瓣白色荷叶边无袖袖口，新增右肩荷叶边遮罩层 `torso_down_ruffle_r.png`，让近端右臂在前层摆动时肩部依旧严丝合缝藏入无袖荷叶边之下，零肩缝零穿模！
-          - 🙌 **按坐姿立绘比例重绘修长露肤小手**：
-            - 重绘 `arm_left_down.png`（保留纤巧海军蓝花边发圈）与 `arm_right_down.png`，露肤细手臂长度精准延伸至水手裙摆下沿，搭配自然外八摊开的软萌小手，与待机呼吸、3/4 交叉步反向摆臂、摸头 `> <` 开心欢呼举手全状态同步！
-            - 右键桌宠或系统托盘 → **「🙌 站姿与手势切换」** 可在 **「✊ 胸前小拳」** 与 **「🙌 自然垂手」** 间随时切换。
+          ### 本次 v2.8.15 手臂粗细与比例精修
+          - 💪 **全面加粗为肉墩 Q 版圆润手臂，手腿粗细比例更协调**：
+            - 对照经典胸前小拳版手臂与双腿粗细（约 32px 腿宽），将自然垂手 `arm_left_down.png` / `arm_right_down.png` 的臂宽精准调优至 ~25px（配软萌肉感圆润小手与加厚蓬松海军蓝发圈），与肉墩 Q 版身形浑然一体。
+            - 同步加宽右肩白色荷叶边遮罩 `torso_down_ruffle_r.png`，彻底消除右肩荷叶边内侧微小露肤缝隙，保持官方无袖背心水手服 + 垂至裙摆下沿的精准长度。
+            - 待机呼吸、3/4 交叉步反向摆臂、摸头 `> <` 开心欢呼举手全状态同步；右键桌宠或托盘菜单 → **「🙌 站姿与手势切换」** 可随时与 **「✊ 胸前小拳」** 自由切换。
           - 🧪 已通过 Windows 真机打包后双站姿全状态冒烟测试（`SabaChibiPet.exe --smoke-test`），确保双击即开不闪退。
 
-          ### 下载说明（`SabaChibiPet.exe` v1.3.9）
+          ### 下载说明（`SabaChibiPet.exe` v1.3.10）
           直接下载下方 **`SabaChibiPet.exe`** 双击即可运行。
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -98,7 +97,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaChibiPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (无袖背心自然垂手·还原图三手臂比例 实机验证版)" `
+              --title "Sameko Saba Q版桌宠 $tag (无袖肉墩圆润垂手·手腿比例精修 实机验证版)" `
               --notes $notes `
               --latest
           }
