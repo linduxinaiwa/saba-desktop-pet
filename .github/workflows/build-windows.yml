@@ -28,15 +28,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Verify syntax and assets
+      - name: Verify syntax and assets for BOTH desktop pets
         shell: pwsh
         run: |
           python -m py_compile saba_pet.py
-          if (-not (Test-Path "assets\saba_icon.ico")) { throw "Missing icon" }
-          if (-not (Test-Path "assets\sprites\idle.png")) { throw "Missing sprites" }
-          if (-not (Test-Path "assets\rig\rig_meta.json")) { throw "Missing Live2D rig" }
+          python -m py_compile saba_chibi_pet.py
+          if (-not (Test-Path "assets\saba_icon.ico")) { throw "Missing Tool #1 icon" }
+          if (-not (Test-Path "assets\sprites\idle.png")) { throw "Missing Tool #1 sprites" }
+          if (-not (Test-Path "assets\rig\rig_meta.json")) { throw "Missing Tool #1 rig" }
+          if (-not (Test-Path "assets_chibi\saba_chibi_icon.ico")) { throw "Missing Tool #2 icon" }
+          if (-not (Test-Path "assets_chibi\sprites\idle.png")) { throw "Missing Tool #2 sprites" }
+          if (-not (Test-Path "assets_chibi\rig\rig_meta.json")) { throw "Missing Tool #2 rig" }
 
-      - name: Build single-file SabaDesktopPet.exe
+      - name: Build single-file SabaDesktopPet.exe (Tool #1) & SabaChibiPet.exe (Tool #2)
         shell: pwsh
         run: |
           pyinstaller `
@@ -47,44 +51,58 @@ jobs:
             --icon "assets\saba_icon.ico" `
             --add-data "assets;assets" `
             saba_pet.py
-          if (-not (Test-Path "dist\SabaDesktopPet.exe")) {
-            throw "Build failed: dist\SabaDesktopPet.exe not found"
-          }
-          Get-Item "dist\SabaDesktopPet.exe" | Format-List Name, Length
+          pyinstaller `
+            --noconfirm `
+            --onefile `
+            --windowed `
+            --name "SabaChibiPet" `
+            --icon "assets_chibi\saba_chibi_icon.ico" `
+            --add-data "assets_chibi;assets_chibi" `
+            saba_chibi_pet.py
+          if (-not (Test-Path "dist\SabaDesktopPet.exe")) { throw "Build failed: dist\SabaDesktopPet.exe" }
+          if (-not (Test-Path "dist\SabaChibiPet.exe")) { throw "Build failed: dist\SabaChibiPet.exe" }
+          Get-Item "dist\*.exe" | Format-List Name, Length
 
-      - name: Upload EXE build artifact
+      - name: Upload BOTH EXE build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SabaDesktopPet-Windows-EXE
-          path: dist\SabaDesktopPet.exe
+          name: SabaDesktopPets-Windows-EXEs
+          path: |
+            dist\SabaDesktopPet.exe
+            dist\SabaChibiPet.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release with SabaDesktopPet.exe
+      - name: Publish GitHub Release with BOTH SabaDesktopPet.exe and SabaChibiPet.exe
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.7.0" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.0" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.7（自然人字屈膝步态 + 无痕关节精修版）🐟
+          ## Sameko Saba Q 版 Windows 双画风桌宠套装 v2.8（两款独立 EXE 并存版）🐟✨
 
-          直接下载下方的 **`SabaDesktopPet.exe`**，双击即可运行（免安装 Python 环境）！
+          本版本**完整保留第一套细线萌系桌宠**，同时新增**第二套独立「1.7 头身粗线肉墩扁平 Q 版」桌宠**！两款配置相互独立，甚至可以**同时双击一起在桌面运行**！
 
-          ### v2.7 精修升级
-          - 🦵 **修正 3/4 侧身骨盆双胯位置**：重新按真实人体 3/4 透视校准前后胯骨枢轴，左右两脚交替迈步始终自然张开呈「人字步（Λ）」，彻底消除迈步时的 X 字交叉
-          - ✨ **无痕屈膝关节**：优化大腿与小腿衔接处的肤色过渡与透明边缘填充，膝盖弯曲时不再出现浅灰接缝线
-          - 💇 **完整保留 v2.6 无缝双马尾、干净正面站立手部与 v2.4 手绘横拎背朝上悬垂骨骼**，附带小红螃蟹 Kaniki 与灯塔番茄钟
+          ### 下载说明（免安装 Python，双击即玩）
+          1. **`SabaChibiPet.exe`（全新第二套 · 粗线肉墩扁平 Q 版）** 🆕
+             - 🎨 **1.7 头身软萌肉墩画风**：粗紫黑勾线 + 扁平色块平涂 + 标志性青金双色方块眼
+             - 👀 **正面追视 + 弹簧物理**：全局鼠标眼神追踪、2.5D 歪头、双耳/双马尾/大蓝鱼尾/小手独立弹簧柔摆、自然张合说话与笑眼眨眼
+             - 🚶 **3/4 侧身小短腿自然漫步**：按真实 3/4 骨盆校准，左右转弯迈步自然张开零 X 交叉，双马尾完整无缺口
+             - 🐱 **手绘横拎背朝上悬垂骨骼**：拖动时拎起后背正中衣服尖角，背朝上四肢与头发柔和垂落晃动、抬头方块眼直盯着你
+             - 🦀 同画风戴水手帽小红螃蟹 Kaniki、得意 `:3` 坐姿、趴手打盹与灯塔番茄钟
+          2. **`SabaDesktopPet.exe`（完整保留的第一套 · 细线萌系 v2.7）**
+             - 原封不动保留第一套全部资产与 v2.7 自然人字屈膝步态、无缝双马尾、手绘横拎悬垂功能
 
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "dist\SabaDesktopPet.exe" --clobber
+            gh release upload $tag "dist\SabaDesktopPet.exe" "dist\SabaChibiPet.exe" --clobber
             gh release edit $tag --notes $notes --latest
           } else {
-            gh release create $tag "dist\SabaDesktopPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (自然人字屈膝步态+无痕关节精修版 EXE)" `
+            gh release create $tag "dist\SabaDesktopPet.exe" "dist\SabaChibiPet.exe" `
+              --title "Sameko Saba 双画风Q版桌宠 $tag (含经典版 + 全新粗线肉墩版 双EXE)" `
               --notes $notes `
               --latest
           }
