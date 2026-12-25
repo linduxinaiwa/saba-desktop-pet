@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.3.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -496,25 +496,26 @@ class Live2DRig:
         db = self.drag_blend
         fb = self.fall_blend
 
-        # Smooth pose state machine: horizontal back-up lifted rig vs 3/4 walk rig vs front rig
+        # Smooth pose state machine: horizontal back-up lifted rig vs reference-style small-step front rig
+        # Front artwork naturally faces slightly 3/4 left -> mirror horizontally when walking right!
         if is_dragging and self.drag_rig_available:
             desired_pose = "drag_horiz"
-        elif is_walking and not is_dragging and not is_falling and self.walk_rig_available:
-            desired_pose = "walk_right" if facing_right else "walk_left"
+        elif is_walking and not is_dragging and not is_falling:
+            desired_pose = "front_right" if facing_right else "front_left"
         else:
-            desired_pose = "front"
+            desired_pose = self.display_pose if self.display_pose in ("front_left", "front_right") else "front_left"
 
         if desired_pose != self.target_pose:
             self.target_pose = desired_pose
             self.turn_progress = 0.0
             self.turn_swapped = False
-            swoosh = 115.0 if desired_pose == "walk_right" else -115.0
+            swoosh = 95.0 if desired_pose == "front_right" else -95.0
             self.tw_l.impulse(swoosh)
             self.tw_r.impulse(swoosh * 0.9)
             self.tail.impulse(-swoosh * 0.8)
 
         if self.turn_progress < 1.0:
-            dur = 0.12 if (desired_pose == "drag_horiz" or self.display_pose == "drag_horiz") else 0.16
+            dur = 0.12 if (desired_pose == "drag_horiz" or self.display_pose == "drag_horiz") else 0.15
             self.turn_progress = min(1.0, self.turn_progress + dt / dur)
             if not self.turn_swapped and self.turn_progress >= 0.5:
                 self.display_pose = self.target_pose
@@ -554,29 +555,33 @@ class Live2DRig:
             target_mouth = 0.0
         self.mouth_open_amt += (target_mouth - self.mouth_open_amt) * min(1.0, dt * 18.0)
 
-        # Distance-coupled stride phase so feet match floor speed cleanly
+        # Distance-coupled small-step pitter-patter cadence (matches reference keyframes!)
         target_blend = 1.0 if (is_walking and not is_dragging and not is_falling) else 0.0
-        self.walk_blend += (target_blend - self.walk_blend) * min(1.0, dt * 8.0)
+        self.walk_blend += (target_blend - self.walk_blend) * min(1.0, dt * 9.0)
         if self.walk_blend > 0.02:
             speed_mag = max(48.0, abs(move_vx))
-            self.stride_phase += speed_mag * dt * 0.084
+            self.stride_phase += speed_mag * dt * 0.095
 
         s = math.sin(self.stride_phase)
         c = math.cos(self.stride_phase)
         wb = self.walk_blend
         idle_w = max(0.0, 1.0 - db - fb)
+        flip_sign = -1.0 if self.display_pose == "front_right" else 1.0
 
-        # Limbs: idle breathing vs lifted dangling-downward sway vs airborne fall float
+        # Small-amplitude (+/-7.5 deg) overlapping chibi steps: thigh tops stay cleanly tucked under skirt!
         kick = math.sin(self.drag_kick_phase) * 2.2 * db
-        leg_l_t = (-1.5 * db + sway * 1.1 * db + kick) + (-4.0 * fb + sway * 0.5 * fb)
-        leg_r_t = (+6.0 * db + sway * 1.0 * db - kick * 0.85) + (+4.0 * fb + sway * 0.5 * fb)
-        self.leg_l.step(leg_l_t if enable_physics else -1.5 * db, dt)
-        self.leg_r.step(leg_r_t if enable_physics else +6.0 * db, dt)
-        self.leg_l_lift = 0.0
-        self.leg_r_lift = 0.0
+        walk_leg_l = (+7.5 * s) * wb
+        walk_leg_r = (-7.5 * s) * wb
+        leg_l_t = walk_leg_l + (-1.5 * db + sway * 1.1 * db + kick) + (-4.0 * fb + sway * 0.5 * fb)
+        leg_r_t = walk_leg_r + (+6.0 * db + sway * 1.0 * db - kick * 0.85) + (+4.0 * fb + sway * 0.5 * fb)
+        self.leg_l.step(leg_l_t if enable_physics else walk_leg_l - 1.5 * db, dt)
+        self.leg_r.step(leg_r_t if enable_physics else walk_leg_r + 6.0 * db, dt)
+        self.leg_l_lift = max(0.0, c) * 4.5 * wb
+        self.leg_r_lift = max(0.0, -c) * 4.5 * wb
         self.walk_bob = wb * abs(c) * 4.5
 
-        breath_arm = math.sin(anim_time * 2.2) * 1.8 * idle_w
+        # Cute chest-tucked fists bounce gently in rhythm with steps
+        breath_arm = (math.sin(anim_time * 2.2) * 1.8 * (1.0 - wb) + (-4.5 * s) * wb) * idle_w
         excite_arm = (11.0 if self.excited_timer > 0.3 else 0.0) * idle_w
         drag_arm_l = (-12.5 + sway * 1.05 + math.sin(anim_time * 2.4) * 1.6) * db
         drag_arm_r = (+11.5 + sway * 1.05 - math.sin(anim_time * 2.4 + 0.6) * 1.6) * db
@@ -586,7 +591,7 @@ class Live2DRig:
         self.arm_r.step((-breath_arm - excite_arm + drag_arm_r + fall_arm_r) if enable_physics else +11.5 * db, dt)
         self.body_lean.step(wb * max(-2.2, min(2.2, move_vx * 0.024)), dt)
 
-        # Eyes track cursor — on the hand-drawn lifted head, her base gaze already peeks right at you!
+        # Eyes track cursor EVEN WHILE WALKING!
         tx = look_x if enable_eye_tracking else 0.0
         ty = look_y if enable_eye_tracking else 0.0
         if db > 0.02:
@@ -608,9 +613,9 @@ class Live2DRig:
             self.tail.step(+22.0 * db, dt)
             return
 
-        # Natural head tilt following cursor vs heavy downward-drooping head sway while lifted
-        idle_head = math.sin(anim_time * 1.4) * 1.3 + wb * (s * 2.2)
-        idle_head += (tx * 5.8 + ty * 1.1) if (enable_eye_tracking and not is_walking) else 0.0
+        # Natural head tilt following cursor + gentle bouncy head sway during small-step walk
+        idle_head = math.sin(anim_time * 1.4) * 1.3 + wb * (s * 2.0 * flip_sign)
+        idle_head += (tx * 5.2 + ty * 1.0) * (1.0 - 0.35 * wb) if enable_eye_tracking else 0.0
         drag_head = -swing * 0.42 + sway * 0.22 + math.sin(anim_time * 1.9) * 1.6
         target_head = idle_head * (1.0 - db) + drag_head * db
         prev_head = self.head_rot.value
@@ -626,17 +631,17 @@ class Live2DRig:
                 self.ear_r.impulse(random.choice([-90.0, 105.0]))
 
         ear_bias = -ty * 3.2 if enable_eye_tracking else 0.0
-        ear_l_idle = math.sin(anim_time * 2.1) * 1.6 - ear_bias - cur_head * 0.25
-        ear_r_idle = math.sin(anim_time * 2.3 + 0.7) * 1.6 + ear_bias - cur_head * 0.25
+        ear_l_idle = math.sin(anim_time * 2.1) * 1.6 - ear_bias - (cur_head * flip_sign) * 0.25 + wb * (c * 2.4)
+        ear_r_idle = math.sin(anim_time * 2.3 + 0.7) * 1.6 + ear_bias - (cur_head * flip_sign) * 0.25 - wb * (c * 2.4)
         ear_l_t = ear_l_idle * idle_w + (-11.0 + sway * 0.35) * db + (+5.0 + sway * 0.2) * fb
         ear_r_t = ear_r_idle * idle_w + (+11.0 + sway * 0.35) * db + (-5.0 + sway * 0.2) * fb
         self.ear_l.step(ear_l_t, dt)
         self.ear_r.step(ear_r_t, dt)
 
-        breeze = math.sin(anim_time * 1.9) * 3.2 + wb * (c * 3.6)
-        move_drag = max(-13.0, min(13.0, -move_vx * 0.095 - head_vel * 0.12))
+        breeze = math.sin(anim_time * 1.9) * 3.2 + wb * (c * 4.5)
+        move_drag = max(-11.0, min(11.0, (-move_vx * 0.085) * flip_sign - head_vel * 0.12))
         tw_l_idle = breeze + move_drag
-        tw_r_idle = math.sin(anim_time * 1.9 - 0.55) * 3.4 + wb * (-c * 3.2) + move_drag * 1.05
+        tw_r_idle = math.sin(anim_time * 1.9 - 0.55) * 3.4 + wb * (-c * 4.2) + move_drag * 1.05
         tw_l_drag = -18.5 + sway * 1.25 + math.sin(anim_time * 2.1) * 1.5
         tw_r_drag = +19.5 + sway * 1.15 - math.sin(anim_time * 2.1 + 0.5) * 1.5
         tw_l_fall = +14.0 + sway * 0.7
@@ -647,7 +652,7 @@ class Live2DRig:
         if self.excited_timer > 0 and db < 0.2:
             tail_idle = math.sin(anim_time * 13.5) * 18.0
         elif wb > 0.15:
-            tail_idle = s * 11.0
+            tail_idle = s * 8.5 + 3.0
         else:
             tail_idle = math.sin(anim_time * 2.7) * 8.0 + math.sin(anim_time * 5.4) * 2.0
         tail_drag = +22.0 + sway * 1.15 + vyp * 4.5 + math.sin(anim_time * 2.2) * 2.0
@@ -907,7 +912,7 @@ class Live2DRig:
         target_rect: QRectF,
         is_blinking: bool,
     ) -> None:
-        """Render horizontal lifted drag rig, 3/4 side walking rig, or Front Live2D rig."""
+        """Render horizontal lifted drag rig or Front Live2D rig (idle + reference small-step walk)."""
         if not self.available:
             return
 
@@ -919,24 +924,16 @@ class Live2DRig:
             )
             return
 
-        if self.walk_rig_available and self.display_pose in ("walk_right", "walk_left"):
-            self._paint_walk_rig(
-                painter=painter,
-                target_rect=target_rect,
-                is_blinking=is_blinking,
-                flip_left=(self.display_pose == "walk_left"),
-            )
-            return
-
         S = float(self.canvas_size)
         P = self.meta["pivots"]
         nx, ny = P["neck"][0] * S, P["neck"][1] * S
+        flip_x = -1.0 if self.display_pose == "front_right" else 1.0
 
-        # 1. Compose clipped eye layer into reusable _eye_buf
+        # 1. Compose clipped eye layer into reusable _eye_buf (mirror-aware so eyes always track real cursor!)
         if not is_blinking:
             max_sx = self.meta["eye_max_shift"][0] * S
             max_sy = self.meta["eye_max_shift"][1] * S
-            ir_dx = self.eye_x.value * max_sx
+            ir_dx = (self.eye_x.value * flip_x) * max_sx
             ir_dy = self.eye_y.value * max_sy
 
             self._eye_buf.fill(Qt.GlobalColor.transparent)
@@ -955,7 +952,7 @@ class Live2DRig:
         hp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         hp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
-        ear_px_off = -self.eye_x.value * 2.2
+        ear_px_off = -(self.eye_x.value * flip_x) * 2.2
         for key, rot_val in (("ear_left", self.ear_l.value), ("ear_right", self.ear_r.value)):
             px, py = P[key][0] * S, P[key][1] * S
             hp.save()
@@ -984,18 +981,22 @@ class Live2DRig:
             hp.restore()
         hp.end()
 
-        # 3. Paint Front Live2D rig with smooth 2.5D turn scaleX & back-center lifted pendulum
+        # 3. Paint Front Live2D rig with smooth 2.5D horizontal turn + reference small-step pitter-patter walk!
         painter.save()
         cx = target_rect.center().x()
         by = target_rect.bottom()
         painter.translate(cx, by)
-        painter.scale(self._turn_scale_x(), 1.0)
+        painter.scale(flip_x * self._turn_scale_x(), 1.0)
         painter.translate(-target_rect.width() / 2.0, -target_rect.height())
         painter.scale(target_rect.width() / S, target_rect.height() / S)
 
         db = self.drag_blend
+        wb = self.walk_blend
         vyp = self.drag_vy_pull.value
         scruff_x, scruff_y = self.SCRUFF_X * S, self.SCRUFF_Y * S
+        s_ph = math.sin(self.stride_phase)
+        c_ph = math.cos(self.stride_phase)
+        bob = -self.walk_bob * (1.0 - db)
 
         # Pendulum swing right around the back-center of her sailor dress!
         if abs(self.drag_swing.value) > 0.02:
@@ -1003,11 +1004,11 @@ class Live2DRig:
             painter.rotate(self.drag_swing.value)
             painter.translate(-scruff_x, -scruff_y)
 
-        head_drop_y = (6.0 + vyp * 2.0) * db
+        head_drop_y = (6.0 + vyp * 2.0) * db + bob
         head_sy = 1.0 - 0.02 * db
-        tail_dy = (3.5 + vyp * 1.8) * db
-        leg_dy = (5.0 + vyp * 2.2) * db
-        arm_dy = (3.0 + vyp * 1.8) * db
+        tail_dy = (3.5 + vyp * 1.8) * db + bob
+        leg_dy = (5.0 + vyp * 2.2) * db + bob * 0.35
+        arm_dy = (3.0 + vyp * 1.8) * db + bob
         limb_sy = 1.0 + 0.035 * db
         tw_sy = 1.0 + 0.03 * db
 
@@ -1020,8 +1021,8 @@ class Live2DRig:
         painter.drawPixmap(0, 0, self.layers["tail"])
         painter.restore()
 
-        # Back layer 2: Twintails anchored to rotated (and drooped) head life-ring ties
-        head_deg = self.head_rot.value
+        # Back layer 2: Twintails anchored to rotated (and bounced/drooped) head life-ring ties
+        head_deg = self.head_rot.value * flip_x
         rad = math.radians(head_deg)
         cos_h, sin_h = math.cos(rad), math.sin(rad)
         for key, tw_deg in (("twintail_left", self.tw_l.value), ("twintail_right", self.tw_r.value)):
@@ -1038,11 +1039,22 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Legs hanging limply downward under gravity when lifted
-        for key, deg in (("leg_left", self.leg_l.value), ("leg_right", self.leg_r.value)):
+        # Legs: small-amplitude overlapping pitter-patter steps (+/-7.5 deg + gentle slide & lift)!
+        # Dynamic Z-order matches reference frames so whichever foot lifts/passes draws cleanly in front.
+        leg_l_dx = (5.5 - 5.5 * s_ph) * wb * (1.0 - db)
+        leg_r_dx = (-5.5 + 5.5 * s_ph) * wb * (1.0 - db)
+        leg_l_lift = self.leg_l_lift * (1.0 - db)
+        leg_r_lift = self.leg_r_lift * (1.0 - db)
+        leg_specs = (
+            ("leg_left", self.leg_l.value, leg_l_dx, leg_l_lift),
+            ("leg_right", self.leg_r.value, leg_r_dx, leg_r_lift),
+        )
+        if leg_l_lift > leg_r_lift:
+            leg_specs = (leg_specs[1], leg_specs[0])
+        for key, deg, ldx, llift in leg_specs:
             px, py = P[key][0] * S, P[key][1] * S
             painter.save()
-            painter.translate(px, py + leg_dy)
+            painter.translate(px + ldx, py + leg_dy - llift)
             painter.rotate(deg)
             if db > 0.005:
                 painter.scale(1.0, limb_sy)
@@ -1050,7 +1062,7 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Torso hangs taut & slightly narrower from the back-center pinch point
+        # Torso with gentle walk bounce (or taut pinch when lifted)
         if db > 0.005:
             painter.save()
             painter.translate(scruff_x, scruff_y - 1.5 * db)
@@ -1059,13 +1071,19 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers["torso"])
             painter.restore()
         else:
+            painter.save()
+            painter.translate(0.0, bob)
             painter.drawPixmap(0, 0, self.layers["torso"])
+            painter.restore()
 
-        # Cute stubby flat-SD hands held in front of chest!
-        for key, deg in (("arm_left", self.arm_l.value), ("arm_right", self.arm_r.value)):
+        # Cute stubby flat-SD fists tucked at chest, bouncing softly with each tiny step!
+        for key, deg, ady in (
+            ("arm_left", self.arm_l.value, arm_dy + c_ph * 1.2 * wb),
+            ("arm_right", self.arm_r.value, arm_dy - c_ph * 1.2 * wb),
+        ):
             px, py = P[key][0] * S, P[key][1] * S
             painter.save()
-            painter.translate(px, py + arm_dy)
+            painter.translate(px, py + ady)
             painter.rotate(deg)
             if db > 0.005:
                 painter.scale(1.0, limb_sy)
@@ -1073,7 +1091,7 @@ class Live2DRig:
             painter.drawPixmap(0, 0, self.layers[key])
             painter.restore()
 
-        # Head droops gently downward and sways with drag inertia
+        # Head bounces gently with walk rhythm and tracks cursor live!
         painter.save()
         painter.translate(nx, ny + head_drop_y)
         painter.rotate(head_deg)
