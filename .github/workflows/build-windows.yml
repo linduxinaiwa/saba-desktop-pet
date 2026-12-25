@@ -28,29 +28,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Verify syntax and assets for BOTH desktop pets
+      - name: Verify syntax and assets for SabaChibiPet
         shell: pwsh
         run: |
-          python -m py_compile saba_pet.py
           python -m py_compile saba_chibi_pet.py
-          if (-not (Test-Path "assets\saba_icon.ico")) { throw "Missing Tool #1 icon" }
-          if (-not (Test-Path "assets\sprites\idle.png")) { throw "Missing Tool #1 sprites" }
-          if (-not (Test-Path "assets\rig\rig_meta.json")) { throw "Missing Tool #1 rig" }
-          if (-not (Test-Path "assets_chibi\saba_chibi_icon.ico")) { throw "Missing Tool #2 icon" }
-          if (-not (Test-Path "assets_chibi\sprites\idle.png")) { throw "Missing Tool #2 sprites" }
-          if (-not (Test-Path "assets_chibi\rig\rig_meta.json")) { throw "Missing Tool #2 rig" }
+          if (-not (Test-Path "assets_chibi\saba_chibi_icon.ico")) { throw "Missing icon" }
+          if (-not (Test-Path "assets_chibi\sprites\idle.png")) { throw "Missing sprites" }
+          if (-not (Test-Path "assets_chibi\rig\rig_meta.json")) { throw "Missing rig" }
 
-      - name: Build single-file SabaDesktopPet.exe (Tool #1) & SabaChibiPet.exe (Tool #2)
+      - name: Build single-file SabaChibiPet.exe
         shell: pwsh
         run: |
-          pyinstaller `
-            --noconfirm `
-            --onefile `
-            --windowed `
-            --name "SabaDesktopPet" `
-            --icon "assets\saba_icon.ico" `
-            --add-data "assets;assets" `
-            saba_pet.py
           pyinstaller `
             --noconfirm `
             --onefile `
@@ -59,49 +47,46 @@ jobs:
             --icon "assets_chibi\saba_chibi_icon.ico" `
             --add-data "assets_chibi;assets_chibi" `
             saba_chibi_pet.py
-          if (-not (Test-Path "dist\SabaDesktopPet.exe")) { throw "Build failed: dist\SabaDesktopPet.exe" }
           if (-not (Test-Path "dist\SabaChibiPet.exe")) { throw "Build failed: dist\SabaChibiPet.exe" }
-          Get-Item "dist\*.exe" | Format-List Name, Length
+          Get-Item "dist\SabaChibiPet.exe" | Format-List Name, Length
 
-      - name: Upload BOTH EXE build artifacts
+      - name: Upload EXE build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SabaDesktopPets-Windows-EXEs
-          path: |
-            dist\SabaDesktopPet.exe
-            dist\SabaChibiPet.exe
+          name: SabaChibiPet-Windows-EXE
+          path: dist\SabaChibiPet.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release with BOTH SabaDesktopPet.exe and SabaChibiPet.exe
+      - name: Publish GitHub Release with SabaChibiPet.exe
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.8" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.9" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 双画风桌宠套装 v2.8.8（修复悬垂眨眼嘴边黑块 bug · 双 EXE 并存版）🐟✨
+          ## Sameko Saba Q 版 Windows 桌宠 v2.8.9（`SabaChibiPet.exe` 精简独立版）🐟✨
 
-          本版本**原封不动保留第一套细线萌系桌宠**，并对**第二套独立「1.7 头身粗线肉墩扁平 Q 版」桌宠 (`SabaChibiPet.exe`)** 彻底修复了悬垂态眨眼时嘴边偶发黑影的 bug！两款配置相互独立，可同时双击运行。
+          已移除旧版第一套桌宠，仓库与自动打包现在仅保留最新精修的**粗线肉墩扁平 Q 版桌宠 (`SabaChibiPet.exe` v1.3.4)**，免安装 Python，下载双击即可运行！
 
-          ### 本次 v2.8.8 修复内容（针对 `SabaChibiPet.exe`）
-          - 🐛 **根除悬垂态嘴边偶发黑块 bug**：发现悬垂眨眼图层 (`d_head_blink.png`) 下巴左侧存在旧版遗留透底缺口与嘴部残点，导致每隔几秒眨眼时背后深蓝水手服衣领从嘴边透出黑影。现已基于最新干净脸部图层完全重制悬垂与正面眨眼图层（洋红透底校验 0 缺口、0 残点）。
-          - 👄 **优化张闭嘴过渡阈值**：将张嘴切换阈值调整为 `0.25` 并保底最小张合高度 `0.35`，快速拖动晃动时嘴型切换顺滑，不再出现压扁黑条。
-          - 💙 完整保留深海蓝→天青蓝双眸、自然闭口微笑 + 张嘴娇小双虎牙、零穿模 C¹ 非交叉小碎步与实心白条纹救生圈。
+          ### 完整特性一览
+          - 💙 **Sameko Saba 深海蓝→天青蓝双眸**：全姿态统一蓝瞳 + 全局鼠标实时追视（走路、悬垂也实时追视）。
+          - 🦷 **自然闭口微笑 + 张嘴娇小双虎牙**：闭嘴时清爽无虎牙，说话/开心张嘴时露出两颗娇小白色小虎牙。
+          - 🐾 **零穿模 C¹ 非交叉小碎步**：固定 3/4 前后层级、只向外抬脚不碰撞，实心红白救生圈脚环。
+          - 🎒 **横拎背朝上悬垂骨骼物理**：揪起衣服后背悬垂晃动、双马尾与四肢弹簧下垂、零缺口眨眼无黑影。
+          - 🦀 **竖条黑眼蟹哥 Kaniki (`| |`)**：双击或右键随时召唤陪伴。
 
-          ### 下载说明（免安装 Python，双击即玩）
-          1. **`SabaChibiPet.exe`（第二套 · 粗线肉墩扁平 Q 版 v1.3.4）** 🆕
-          2. **`SabaDesktopPet.exe`（完整保留的第一套 · 细线萌系 v2.7）**
-
+          ### 下载说明
+          直接下载下方 **`SabaChibiPet.exe`** 双击即可运行。
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "dist\SabaDesktopPet.exe" "dist\SabaChibiPet.exe" --clobber
+            gh release upload $tag "dist\SabaChibiPet.exe" --clobber
             gh release edit $tag --notes $notes --latest
           } else {
-            gh release create $tag "dist\SabaDesktopPet.exe" "dist\SabaChibiPet.exe" `
-              --title "Sameko Saba 双画风Q版桌宠 $tag (修复悬垂眨眼黑块bug 双EXE)" `
+            gh release create $tag "dist\SabaChibiPet.exe" `
+              --title "Sameko Saba Q版桌宠 $tag (SabaChibiPet.exe)" `
               --notes $notes `
               --latest
           }

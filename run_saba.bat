@@ -38,5 +38,5 @@ if errorlevel 1 (
 )
 
 echo 正在启动 Saba 桌宠... yoho!
-start "" ".venv\Scripts\pythonw.exe" "saba_pet.py"
+start "" ".venv\Scripts\pythonw.exe" "saba_chibi_pet.py"
 endlocal
