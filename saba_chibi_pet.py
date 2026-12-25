@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 
 SIZE_PRESETS = {
     "mini": 136,

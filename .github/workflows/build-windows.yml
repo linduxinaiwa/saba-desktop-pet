@@ -77,22 +77,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.6" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.7" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 双画风桌宠套装 v2.8.6（深海蓝瞳 + 双小虎牙嘴型精修 · 双 EXE 并存版）🐟✨
+          ## Sameko Saba Q 版 Windows 双画风桌宠套装 v2.8.7（自然闭口微笑 + 娇小张嘴双虎牙精修 · 双 EXE 并存版）🐟✨
 
-          本版本**原封不动保留第一套细线萌系桌宠**，并对**第二套独立「1.7 头身粗线肉墩扁平 Q 版」桌宠 (`SabaChibiPet.exe`)** 完成了瞳色与小虎牙嘴型全姿态重绘！两款配置相互独立，可同时双击运行。
+          本版本**原封不动保留第一套细线萌系桌宠**，并对**第二套独立「1.7 头身粗线肉墩扁平 Q 版」桌宠 (`SabaChibiPet.exe`)** 精修了闭嘴与张嘴的小虎牙细节！两款配置相互独立，可同时双击运行。
 
-          ### 本次 v2.8.6 更新内容（针对 `SabaChibiPet.exe`）
-          - 💙 **还原 Sameko Saba 深海蓝→天青蓝双眸**：参照官方蓝瞳配色，重绘正面/行走、横拎悬垂、坐姿全部睁眼图层——上层深海钴蓝、中层清透海蓝、下缘冰蓝微光与深蓝瞳孔环，搭配高亮白色眼神光，并彻底清除眼底残留黄边。
-          - 🦷 **全新双小虎牙嘴型设计**：按四张嘴型参考重绘全姿态嘴巴——
-            - 闭嘴待机：柔和微翘猫鱼微笑，嘴角下方露出**两颗俏皮白色小虎牙**；
-            - 说话/开心开合：以上唇为锚点平滑向下张开，半张呈珊瑚粉笑弧、大张呈经典 D 型笑口（深玫瑰阴影 + 珊瑚粉舌头 + **两颗清晰白色小虎牙**）；
-            - 横拎悬垂态沿 `21°` 脸部倾角贴合开合，坐姿同步换成双小虎牙微笑。
-          - 🐾 完整保留 `v2.8.5` 零穿模 C¹ 非交叉小碎步、实心白条纹救生圈、边走追视与竖条黑眼蟹哥 Kaniki (`| |`)。
+          ### 本次 v2.8.7 精修内容（针对 `SabaChibiPet.exe`）
+          - 🦷 **闭嘴自然不露牙，张嘴才露娇小虎牙**：
+            - 正面/行走、横拎悬垂、坐姿的**闭嘴状态**改为自然柔和的猫鱼闭口微笑（闭嘴时完全不露虎牙）；
+            - **说话/开心张嘴时**，将两颗白色小虎牙按参考图比例缩短为娇小精致的小尖牙，半张呈珊瑚粉笑弧、大张呈 D 型双小虎牙笑口，更还原更可爱！
+          - 💙 完整保留 `v2.8.6` 深海蓝→天青蓝双眸、`v2.8.5` 零穿模 C¹ 非交叉小碎步与实心白条纹救生圈，以及竖条黑眼蟹哥 Kaniki (`| |`)。
 
           ### 下载说明（免安装 Python，双击即玩）
-          1. **`SabaChibiPet.exe`（第二套 · 粗线肉墩扁平 Q 版 v1.3.2）** 🆕
+          1. **`SabaChibiPet.exe`（第二套 · 粗线肉墩扁平 Q 版 v1.3.3）** 🆕
           2. **`SabaDesktopPet.exe`（完整保留的第一套 · 细线萌系 v2.7）**
 
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
@@ -104,7 +102,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaDesktopPet.exe" "dist\SabaChibiPet.exe" `
-              --title "Sameko Saba 双画风Q版桌宠 $tag (深海蓝瞳+双小虎牙嘴型精修 双EXE)" `
+              --title "Sameko Saba 双画风Q版桌宠 $tag (自然闭口+娇小张嘴虎牙 双EXE)" `
               --notes $notes `
               --latest
           }
