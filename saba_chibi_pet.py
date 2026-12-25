@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, Q
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.7"
+APP_VERSION = "1.3.8"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -244,6 +244,7 @@ def load_config() -> dict:
         "crab_persistent": False,
         "eye_tracking": True,
         "live_physics": True,
+        "arm_pose": "chest",  # chest | down
     }
     path = config_path()
     if path.exists():
@@ -325,6 +326,12 @@ class Live2DRig:
         "d_mouth_open",
     ]
 
+    ARMS_DOWN_LAYER_NAMES = [
+        "torso_down",
+        "arm_left_down",
+        "arm_right_down",
+    ]
+
     # Fallback normalized center of back clothes when horizontal drag rig is absent
     SCRUFF_X = 0.474
     SCRUFF_Y = 0.545
@@ -333,6 +340,7 @@ class Live2DRig:
         self.available = False
         self.walk_rig_available = False
         self.drag_rig_available = False
+        self.arms_down_available = False
         self.layers: Dict[str, QPixmap] = {}
         self.meta: dict = {}
         self.canvas_size = 384
@@ -420,6 +428,19 @@ class Live2DRig:
             sp.end()
             self.layers["leg_left_shaded"] = QPixmap.fromImage(leg_img)
             self.available = True
+
+            # Load optional arms-down (splayed hanging chibi hands) pose layers
+            pivs = self.meta.get("pivots", {})
+            if "arm_left_down" in pivs and "arm_right_down" in pivs:
+                arms_down_ok = True
+                for name in self.ARMS_DOWN_LAYER_NAMES:
+                    p = resource_path(f"assets_chibi/rig/{name}.png")
+                    pm = QPixmap(str(p))
+                    if pm.isNull():
+                        arms_down_ok = False
+                        break
+                    self.layers[name] = pm
+                self.arms_down_available = arms_down_ok
 
             # Load 3/4 side-profile walking rig layers if present
             if "walk_pivots" in self.meta:
@@ -926,8 +947,9 @@ class Live2DRig:
         target_rect: QRectF,
         is_blinking: bool,
         is_happy: bool = False,
+        arm_pose: str = "chest",
     ) -> None:
-        """Render horizontal lifted drag rig or Front Live2D rig (idle, walk, and happy > <)."""
+        """Render horizontal lifted drag rig or Front Live2D rig (idle, walk, happy > <, chest or arms-down pose)."""
         if not self.available:
             return
 
@@ -1102,34 +1124,93 @@ class Live2DRig:
         painter.drawPixmap(0, 0, self.layers["leg_right"])
         painter.restore()
 
-        # Torso with gentle walk bounce (or taut pinch when lifted)
-        if db > 0.005:
-            painter.save()
-            painter.translate(scruff_x, scruff_y - 1.5 * db)
-            painter.scale(1.0 - 0.042 * db, 1.0 + 0.048 * db)
-            painter.translate(-scruff_x, -scruff_y)
-            painter.drawPixmap(0, 0, self.layers["torso"])
-            painter.restore()
-        else:
-            painter.save()
-            painter.translate(0.0, bob)
-            painter.drawPixmap(0, 0, self.layers["torso"])
-            painter.restore()
+        use_arms_down = (arm_pose == "down") and self.arms_down_available
+        if use_arms_down:
+            idle_or_walk_w = max(0.0, 1.0 - db - fb)
+            if is_happy:
+                cheer_deg = 16.0 + math.sin(self._last_anim_time * 10.5) * 5.5
+                al_down_deg = cheer_deg * idle_or_walk_w + self.arm_l.value * (db + fb)
+                ar_down_deg = -cheer_deg * idle_or_walk_w + self.arm_r.value * (db + fb)
+            else:
+                breath_sway = math.sin(self._last_anim_time * 2.2) * 2.4 * (1.0 - wb)
+                excite_boost = (
+                    (7.5 + math.sin(self._last_anim_time * 8.5) * 2.5)
+                    if (self.excited_timer > 0.25 and wb < 0.2)
+                    else 0.0
+                )
+                al_down_deg = (
+                    ((-15.0 * s_ph) * wb + breath_sway + excite_boost) * idle_or_walk_w
+                    + self.arm_l.value * (db + fb)
+                )
+                ar_down_deg = (
+                    ((+15.0 * s_ph) * wb - breath_sway - excite_boost) * idle_or_walk_w
+                    + self.arm_r.value * (db + fb)
+                )
 
-        # Cute stubby flat-SD fists tucked at chest, bouncing softly with each crossing step!
-        for key, deg, ady in (
-            ("arm_left", self.arm_l.value, arm_dy + c_ph * 1.4 * wb),
-            ("arm_right", self.arm_r.value, arm_dy - c_ph * 1.4 * wb),
-        ):
-            px, py = P[key][0] * S, P[key][1] * S
+            # 1) Far hanging arm (with navy wrist scrunchie) drawn behind torso_down for zero walk clipping
+            alx, aly = P["arm_left_down"][0] * S, P["arm_left_down"][1] * S
             painter.save()
-            painter.translate(px, py + ady)
-            painter.rotate(deg)
+            painter.translate(alx, aly + arm_dy)
+            painter.rotate(al_down_deg)
             if db > 0.005:
                 painter.scale(1.0, limb_sy)
-            painter.translate(-px, -py)
-            painter.drawPixmap(0, 0, self.layers[key])
+            painter.translate(-alx, -aly)
+            painter.drawPixmap(0, 0, self.layers["arm_left_down"])
             painter.restore()
+
+            # 2) Clean arms-down sailor dress torso
+            if db > 0.005:
+                painter.save()
+                painter.translate(scruff_x, scruff_y - 1.5 * db)
+                painter.scale(1.0 - 0.042 * db, 1.0 + 0.048 * db)
+                painter.translate(-scruff_x, -scruff_y)
+                painter.drawPixmap(0, 0, self.layers["torso_down"])
+                painter.restore()
+            else:
+                painter.save()
+                painter.translate(0.0, bob)
+                painter.drawPixmap(0, 0, self.layers["torso_down"])
+                painter.restore()
+
+            # 3) Near hanging arm drawn cleanly in front of torso_down
+            arx, ary = P["arm_right_down"][0] * S, P["arm_right_down"][1] * S
+            painter.save()
+            painter.translate(arx, ary + arm_dy)
+            painter.rotate(ar_down_deg)
+            if db > 0.005:
+                painter.scale(1.0, limb_sy)
+            painter.translate(-arx, -ary)
+            painter.drawPixmap(0, 0, self.layers["arm_right_down"])
+            painter.restore()
+        else:
+            # Torso with gentle walk bounce (or taut pinch when lifted)
+            if db > 0.005:
+                painter.save()
+                painter.translate(scruff_x, scruff_y - 1.5 * db)
+                painter.scale(1.0 - 0.042 * db, 1.0 + 0.048 * db)
+                painter.translate(-scruff_x, -scruff_y)
+                painter.drawPixmap(0, 0, self.layers["torso"])
+                painter.restore()
+            else:
+                painter.save()
+                painter.translate(0.0, bob)
+                painter.drawPixmap(0, 0, self.layers["torso"])
+                painter.restore()
+
+            # Cute stubby flat-SD fists tucked at chest, bouncing softly with each crossing step!
+            for key, deg, ady in (
+                ("arm_left", self.arm_l.value, arm_dy + c_ph * 1.4 * wb),
+                ("arm_right", self.arm_r.value, arm_dy - c_ph * 1.4 * wb),
+            ):
+                px, py = P[key][0] * S, P[key][1] * S
+                painter.save()
+                painter.translate(px, py + ady)
+                painter.rotate(deg)
+                if db > 0.005:
+                    painter.scale(1.0, limb_sy)
+                painter.translate(-px, -py)
+                painter.drawPixmap(0, 0, self.layers[key])
+                painter.restore()
 
         # Head bounces gently with walk rhythm and tracks cursor live!
         painter.save()
@@ -1347,6 +1428,8 @@ class SabaDesktopPet(QWidget):
         self.behavior_mode = str(self.cfg.get("behavior_mode", "auto"))
         self.eye_tracking = bool(self.cfg.get("eye_tracking", True))
         self.live_physics = bool(self.cfg.get("live_physics", True))
+        raw_pose = str(self.cfg.get("arm_pose", "chest"))
+        self.arm_pose = raw_pose if raw_pose in ("chest", "down") else "chest"
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
@@ -1845,7 +1928,7 @@ class SabaDesktopPet(QWidget):
         use_rig = (
             self.state in ("idle", "walk", "drag", "fall", "happy")
             and self.rig.available
-            and (self.eye_tracking or self.live_physics)
+            and (self.eye_tracking or self.live_physics or self.arm_pose == "down")
         )
 
         sx = 1.0
@@ -1919,6 +2002,7 @@ class SabaDesktopPet(QWidget):
                     target_rect=target,
                     is_blinking=(self.blink_active_timer > 0),
                     is_happy=(self.state == "happy"),
+                    arm_pose=self.arm_pose,
                 )
             else:
                 pm = self._current_pixmap()
@@ -2119,6 +2203,20 @@ class SabaDesktopPet(QWidget):
 
         menu.addSeparator()
 
+        # Arm / standing pose switcher (synced across idle, walking, happy, and falling!)
+        pose_menu = menu.addMenu("🙌 站姿与手势切换")
+        pose_group = QActionGroup(pose_menu)
+        for key, label in [
+            ("chest", "✊ 胸前小拳（经典默认）"),
+            ("down", "🙌 自然垂手（外八小手）"),
+        ]:
+            act = QAction(label, pose_menu)
+            act.setCheckable(True)
+            act.setChecked(self.arm_pose == key)
+            act.triggered.connect(lambda _chk, k=key: self._set_arm_pose(k))
+            pose_group.addAction(act)
+            pose_menu.addAction(act)
+
         # Behavior mode submenu
         mode_menu = menu.addMenu("🐟 行动模式")
         mode_group = QActionGroup(mode_menu)
@@ -2245,6 +2343,33 @@ class SabaDesktopPet(QWidget):
         if checked:
             self.rig.trigger_excited(1.8)
 
+    def _set_arm_pose(self, pose: str) -> None:
+        if pose not in ("chest", "down"):
+            return
+        self.arm_pose = pose
+        self.cfg["arm_pose"] = pose
+        save_config(self.cfg)
+        self.landing_bounce = 0.22
+        self.rig.trigger_excited(0.7)
+        if self.state in ("sit", "sleep"):
+            self.state = "idle"
+            self.state_timer = 4.5
+        if pose == "down":
+            self.say(
+                "🙌 切换为自然垂手站姿啦~ 走路也会跟着摆手哦！🐟"
+                if self.quote_mode != "en"
+                else "🙌 Switched to relaxed arms-down pose! 🐟",
+                3.2,
+            )
+        else:
+            self.say(
+                "✊ 切回经典胸前小拳站姿啦~ 🐟"
+                if self.quote_mode != "en"
+                else "✊ Switched back to classic chest-fists pose! 🐟",
+                2.8,
+            )
+        self.update()
+
     def _set_behavior_mode(self, mode: str) -> None:
         self.behavior_mode = mode
         self.cfg["behavior_mode"] = mode
@@ -2322,20 +2447,26 @@ def _run_smoke_test(pet: SabaDesktopPet) -> int:
     pet.loop_timer.stop()
     assert pet.rig.available, "Front Live2D rig failed to load!"
     assert pet.rig.drag_rig_available, "Drag Live2D rig failed to load!"
+    assert pet.rig.arms_down_available, "Arms-down Live2D pose layers failed to load!"
+    for req_layer in ("torso_down", "arm_left_down", "arm_right_down", "head_happy"):
+        assert req_layer in pet.rig.layers, f"Missing rig layer: {req_layer}"
     assert not pet.crab.crab_pixmap.isNull(), "Kaniki crab sprite failed to load!"
 
     buf = QImage(pet.width(), pet.height(), QImage.Format.Format_ARGB32_Premultiplied)
-    for st in ("idle", "walk", "drag", "fall", "sit", "sleep", "happy"):
-        pet.state = st
-        pet.facing_right = (st != "walk")
-        for blink_t in (0.0, 0.1):
-            pet.blink_active_timer = blink_t
-            pet.bubble_text = "yoho! 🦈" if blink_t > 0 else ""
-            pet.bubble_timer = 2.0 if blink_t > 0 else 0.0
-            for _ in range(4):
-                pet._tick()
-                buf.fill(Qt.GlobalColor.transparent)
-                pet.render(buf)
+    for pose in ("chest", "down"):
+        pet.arm_pose = pose
+        for st in ("idle", "walk", "drag", "fall", "sit", "sleep", "happy"):
+            pet.state = st
+            for facing_r in ((False, True) if st == "walk" else (True,)):
+                pet.facing_right = facing_r
+                for blink_t in (0.0, 0.1):
+                    pet.blink_active_timer = blink_t
+                    pet.bubble_text = "yoho! 🦈" if blink_t > 0 else ""
+                    pet.bubble_timer = 2.0 if blink_t > 0 else 0.0
+                    for _ in range(4):
+                        pet._tick()
+                        buf.fill(Qt.GlobalColor.transparent)
+                        pet.render(buf)
     pet.crab.summon(persistent=False)
     pet.crab.tick(0.016)
     cbuf = QImage(pet.crab.width(), pet.crab.height(), QImage.Format.Format_ARGB32_Premultiplied)

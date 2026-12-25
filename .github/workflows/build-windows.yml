@@ -75,19 +75,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.12" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.8.13" }
           $notes = @"
-          ## Sameko Saba Q 版 Windows 桌宠 v2.8.12（摸头 `> <` 开心眯眼 + 普通猫猫嘴 · 实机验证版）🐟✨
+          ## Sameko Saba Q 版 Windows 桌宠 v2.8.13（双站姿随时切换：自然垂手 + 胸前小拳 · 行走同步实机验证版）🐟🙌
 
-          ### 本次 v2.8.12 表情升级
-          - 😆 **全新 `> <` 开心摸头表情 + 普通状态猫猫嘴**：
-            - 彻底重制摸头/开心表情（移除旧版静态图的矩形贴片和旧小圆嘴），改为 4× 超采样绘制的俏皮 **`> <` 眯眼** + 柔和粉颊红晕 + **普通状态的猫猫嘴**。
-            - 新增 Live2D 骨骼头部层 `head_happy.png` 并接入实时骨骼模式：现在点击摸头或蟹哥来送贝壳时，Saba 露出 `> <` 开心眯眼与猫猫嘴的同时，双马尾、双耳与大蓝鱼尾也会实时 Q 弹狂摇！
-            - 同步清理更新 `happy.png` 与 `blink.png` 静态备用帧。
-          - 🧪 已通过 Windows 真机打包后全状态冒烟测试（`SabaChibiPet.exe --smoke-test`），确保双击即开不闪退。
-          - 🐾 完整保留自然 3/4 零穿模交叉步态、深海蓝→天青蓝双眸、闭嘴自然微笑 + 张嘴娇小双虎牙、零缺口悬垂眨眼物理与竖条黑眼蟹哥 Kaniki (`| |`)。
+          ### 本次 v2.8.13 双站姿升级
+          - 🙌 **全新「自然垂手（外八小手）」站姿，支持与「胸前小拳」随时无缝切换**：
+            - 全新 4× 超采样重绘配套水手服躯干 `torso_down.png` 与对称外八垂手层 `arm_left_down.png`（保留 Saba 经典海军蓝发圈） / `arm_right_down.png`。
+            - **全状态同步**：切换为自然垂手后，待机呼吸微摆、**3/4 交叉走路反向自然摆臂**（远端左手置于水手服后层、近端右手在前层，零穿模零肩缝）、摸头 `> <` 开心欢呼举手与下落状态全部实时同步！
+            - **随时一键切换**：右键点击桌宠或右下角系统托盘图标 → **「🙌 站姿与手势切换」** → 自由切换 **「✊ 胸前小拳（经典默认）」** / **「🙌 自然垂手（外八小手）」**，自动记忆保存设置。
+          - 🧪 已通过 Windows 真机打包后全状态冒烟测试（`SabaChibiPet.exe --smoke-test`），覆盖「胸前小拳」与「自然垂手」双模式及左右行走方向，确保双击即开不闪退。
+          - ✨ 完整保留摸头 `> <` 开心眯眼 + 普通猫猫嘴、自然 3/4 零穿模交叉步态、深海蓝→天青蓝双眸、零缺口悬垂眨眼物理与竖条黑眼蟹哥 Kaniki (`| |`)。
 
-          ### 下载说明（`SabaChibiPet.exe` v1.3.7）
+          ### 下载说明（`SabaChibiPet.exe` v1.3.8）
           直接下载下方 **`SabaChibiPet.exe`** 双击即可运行。
           > 若首次运行遇到 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
           "@
@@ -98,7 +98,7 @@ jobs:
             gh release edit $tag --notes $notes --latest
           } else {
             gh release create $tag "dist\SabaChibiPet.exe" `
-              --title "Sameko Saba Q版桌宠 $tag (摸头 > < 眯眼+猫猫嘴·实机验证版)" `
+              --title "Sameko Saba Q版桌宠 $tag (双站姿切换·自然垂手+胸前小拳 实机验证版)" `
               --notes $notes `
               --latest
           }
