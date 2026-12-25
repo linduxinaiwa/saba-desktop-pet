@@ -50,7 +50,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 APP_NAME = "Sameko Saba Desktop Pet"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -63,7 +63,7 @@ QUOTES = {
         "greet": [
             "yoho! 🐟 我是 Saba！",
             "yoho!! 移动鼠标看看，鱼鱼会盯着你哦~ 👀🐟",
-            "灯塔守望员 v2.4 报到！拎着后背会像小猫一样乖乖垂着看你哦~",
+            "灯塔守望员 v2.5 报到！全新自然侧身漫步 + 拎后背悬垂晃动已上线~ 🐟",
         ],
         "idle": [
             "yoho! 🐟",
@@ -669,20 +669,20 @@ class Live2DRig:
         c = math.cos(self.stride_phase)
         wb = max(0.35, self.walk_blend)
 
-        # True 3/4 side-profile forward/back stride!
-        leg_f_rot = 12.0 - 14.0 * s * wb
-        leg_b_rot = -14.0 + 15.0 * s * wb
-        leg_f_lift = max(0.0, -c) * 4.8 * wb
-        leg_b_lift = max(0.0, c) * 4.8 * wb
+        # Rebuilt v2.5 symmetric 3/4 side-profile forward/back stride!
+        leg_f_rot = (19.0 - 19.0 * s) * wb
+        leg_b_rot = (-21.0 + 21.0 * s) * wb
+        leg_f_lift = max(0.0, -c) * 4.4 * wb
+        leg_b_lift = max(0.0, c) * 4.4 * wb
 
-        # Natural opposite-phase 3/4 arm swing (front arm swings back when front leg steps forward!)
-        arm_f_rot = 2.0 + 12.0 * s * wb
-        arm_b_rot = -2.0 - 12.0 * s * wb
-        head_deg = s * 2.6 * wb
-        tail_deg = -4.0 + self.tail.value * 0.9
+        # Graceful opposite-phase 3/4 arm swing (front arm swings back when front leg steps forward!)
+        arm_f_rot = (-15.0 + 15.0 * s) * wb
+        arm_b_rot = (18.0 - 18.0 * s) * wb
+        head_deg = s * 2.4 * wb
+        tail_deg = -3.0 + self.tail.value * 0.9
         # Hair streams gently back behind movement direction!
-        tw_l_deg = 7.5 + c * 4.2 + self.tw_l.value * 0.22
-        tw_r_deg = 6.0 - c * 3.6 + self.tw_r.value * 0.22
+        tw_l_deg = 6.5 + c * 4.2 + self.tw_l.value * 0.22
+        tw_r_deg = 5.0 - c * 3.6 + self.tw_r.value * 0.22
         bob = self.walk_bob
 
         # Compose 3/4 head with smooth open/close mouth + blink
@@ -717,7 +717,7 @@ class Live2DRig:
 
         # Gentle forward stroll lean
         painter.translate(S * 0.5, S - 14.0 - bob)
-        painter.rotate(2.2 * wb)
+        painter.rotate(1.8 * wb)
         painter.translate(-S * 0.5, -(S - 14.0))
 
         # 1. Trailing sky-blue fish tail
