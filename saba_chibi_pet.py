@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, Q
 
 
 APP_NAME = "Sameko Saba Chibi SD Pet"
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 
 SIZE_PRESETS = {
     "mini": 136,
@@ -285,6 +285,7 @@ class Live2DRig:
         "iris_right",
         "head_overlay",
         "head_blink",
+        "head_happy",
         "mouth_open",
         "mouth_closed",
         "eye_mask",
@@ -924,8 +925,9 @@ class Live2DRig:
         painter: QPainter,
         target_rect: QRectF,
         is_blinking: bool,
+        is_happy: bool = False,
     ) -> None:
-        """Render horizontal lifted drag rig or Front Live2D rig (idle + reference small-step walk)."""
+        """Render horizontal lifted drag rig or Front Live2D rig (idle, walk, and happy > <)."""
         if not self.available:
             return
 
@@ -943,7 +945,7 @@ class Live2DRig:
         flip_x = -1.0 if self.display_pose == "front_right" else 1.0
 
         # 1. Compose clipped eye layer into reusable _eye_buf (mirror-aware so eyes always track real cursor!)
-        if not is_blinking:
+        if not is_blinking and not is_happy:
             max_sx = self.meta["eye_max_shift"][0] * S
             max_sy = self.meta["eye_max_shift"][1] * S
             ir_dx = (self.eye_x.value * flip_x) * max_sx
@@ -975,14 +977,16 @@ class Live2DRig:
             hp.drawPixmap(0, 0, self.layers[key])
             hp.restore()
 
-        if is_blinking:
+        if is_happy and "head_happy" in self.layers:
+            hp.drawPixmap(0, 0, self.layers["head_happy"])
+        elif is_blinking:
             hp.drawPixmap(0, 0, self.layers["head_blink"])
         else:
             hp.drawPixmap(0, 0, self.layers["sclera"])
             hp.drawImage(0, 0, self._eye_buf)
             hp.drawPixmap(0, 0, self.layers["head_overlay"])
 
-        if self.mouth_open_amt < 0.25:
+        if is_happy or self.mouth_open_amt < 0.25:
             hp.drawPixmap(0, 0, self.layers["mouth_closed"])
         else:
             mx, my = P["mouth"][0] * S, P["mouth"][1] * S
@@ -1839,7 +1843,7 @@ class SabaDesktopPet(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         use_rig = (
-            self.state in ("idle", "walk", "drag", "fall")
+            self.state in ("idle", "walk", "drag", "fall", "happy")
             and self.rig.available
             and (self.eye_tracking or self.live_physics)
         )
@@ -1914,6 +1918,7 @@ class SabaDesktopPet(QWidget):
                     painter=painter,
                     target_rect=target,
                     is_blinking=(self.blink_active_timer > 0),
+                    is_happy=(self.state == "happy"),
                 )
             else:
                 pm = self._current_pixmap()
